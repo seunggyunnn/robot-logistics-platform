@@ -101,3 +101,12 @@
   - **라즈베리파이 배포 완료 (모의 연동)**: `apps/server/src/mock-task-manager.js`를 라즈베리파이 `apps/server/src/`에 배포(`scp`, `sha256sum` 일치, Node.js `v24.24.0` `--help` 정상)하고 실행 중인 주문 서버(`127.0.0.1:8080/ws/task`)에 연결해 `IDLE` 동기화 및 대기 주문 `O-0001` `PICKING` 시작 로그를 확인했다.
   - **미검증 범위**: 키오스크 터치 수령 확인부터 복귀·완료까지 전 과정 실기 확인, 실물 장비 및 ROS 2 동작.
   - **다음 행동**: `feat/mock-task-manager`를 `main`에 병합·원격 반영한 뒤 `logistics_task_manager` 또는 `logistics_mock` 구현으로 넘어간다.
+
+## 2026-12-22 · C++ Task Manager 구현 (TM-001 ~ TM-008)
+
+- **브랜치·기준**: `main`(`591453a`)에서 `feat/task-manager` 분기 (`docs/mvp-requirements` `7cb9e21`의 MVP 기준서 대조 후 진행).
+- **요구사항 ID**: `TM-001`, `TM-002`, `TM-003`, `TM-004`, `TM-005`, `TM-006`, `TM-007`, `TM-008`.
+- **변경 파일**: `ros2_ws/src/logistics_task_manager/` (`CMakeLists.txt`, `package.xml`, `README.md`, `config/task_manager.yaml`, `launch/task_manager.launch.py`, `include/logistics_task_manager/{task_state.hpp,order.hpp,task_fsm.hpp,websocket_client.hpp,task_manager.hpp}`, `src/{task_fsm.cpp,websocket_client.cpp,task_manager.cpp,main.cpp}`, `test/{test_task_fsm.cpp,test_websocket_client.cpp}`), `docs/development/handoff.md`.
+- **결정 사항**: Boost.Beast 비동기 WebSocket 클라이언트와 순수 결정론적 `TaskFsm`(단일 주문 FSM, `steady_clock` 수락/단계 제한 시간, `attempt_id`/`goal_uuid` 일치 검사, `VisionStatus` 정차·정렬·신선도 검증, 연결 단절 시 물리 전이 보류 및 동기화)을 ROS 2 노드와 분리해 구현했다. 기본 설정은 `execution_mode: ""` 및 `destinations.*.valid: false`로 두어 실측/모의 좌표 지정 전 실물 명령을 차단한다.
+- **검증 결과 (빌드/단위/로컬 루프백)**: `bash scripts/setup/build.sh logistics_task_manager` 성공, `colcon test --packages-select logistics_task_manager`에서 `test_task_fsm` 7/7 통과, `test_websocket_client` 2/2 통과(총 CTest 2건 / GTest 9건 실패 0건), `git diff --check` 통과.
+- **미검증 범위 및 다음 행동**: `logistics_mock`·주문 서버와의 ROS 2 E2E 연동, Nav2 실주행, 실물 장비 연동은 미실행 상태다. 다음 단계로 `logistics_mock` 구현 및 서버↔Task Manager↔Mock E2E 연동 시험을 제안한다.

@@ -1,2 +1,49 @@
 task_manager:
-  ros__parameters: {}
+  ros__parameters:
+    # 실행 모드: REAL, MOCK, SIM 중 하나를 실행 시 지정한다 (미설정 또는 TWIN은 작업 시작 거절).
+    execution_mode: ""
+    ws_url: "ws://127.0.0.1:8080/ws/task"
+    reconnect_interval_ms: 2000
+    tick_interval_ms: 50
+
+    # task-state-machine.md 모의 시험 시작값 (실물에서는 실측 후 별도 오버라이드)
+    action_accept_timeout_ms: 3000
+    picking_timeout_ms: 30000
+    transferring_timeout_ms: 15000
+    wait_dock_timeout_ms: 20000
+    loading_timeout_ms: 30000
+    delivering_timeout_ms: 120000
+    returning_timeout_ms: 120000
+
+    # VisionStatus (/logistics/vision/status) 유효성 및 정차 유지 기준
+    vision_frame_id: "workcell"
+    vision_max_age_ms: 500
+    vision_max_future_skew_ms: 100
+    dock_hold_ms: 1000
+    require_block_position_valid: false
+
+    # map 좌표계 기준 목적지 (실측/시뮬레이션 확정 전에는 valid: false로 차단)
+    destination_ids:
+      - "KIOSK_A"
+      - "LOADING_STATION"
+    destinations:
+      KIOSK_A:
+        frame_id: "map"
+        x: 0.0
+        y: 0.0
+        z: 0.0
+        qx: 0.0
+        qy: 0.0
+        qz: 0.0
+        qw: 1.0
+        valid: false
+      LOADING_STATION:
+        frame_id: "map"
+        x: 0.0
+        y: 0.0
+        z: 0.0
+        qx: 0.0
+        qy: 0.0
+        qz: 0.0
+        qw: 1.0
+        valid: false

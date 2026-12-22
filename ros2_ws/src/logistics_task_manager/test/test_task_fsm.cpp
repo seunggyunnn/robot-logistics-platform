@@ -1,0 +1,414 @@
+#include <chrono>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <gtest/gtest.h>
+#include <nlohmann/json.hpp>
+
+#include "logistics_task_manager/task_fsm.hpp"
+
+namespace rlp::task_manager {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+TaskManagerConfig make_valid_config() {
+    TaskManagerConfig cfg;
+    cfg.execution_mode = "MOCK";
+    cfg.ws_url = "ws://127.0.0.1:8080/ws/task";
+    cfg.action_accept_timeout_ms = 3000;
+    cfg.picking_timeout_ms = 30000;
+    cfg.transferring_timeout_ms = 15000;
+    cfg.wait_dock_timeout_ms = 20000;
+    cfg.loading_timeout_ms = 30000;
+    cfg.delivering_timeout_ms = 120000;
+    cfg.returning_timeout_ms = 120000;
+    cfg.vision_frame_id = "workcell";
+    cfg.vision_max_age_ms = 500;
+    cfg.vision_max_future_skew_ms = 100;
+    cfg.dock_hold_ms = 1000;
+
+    cfg.destinations["KIOSK_A"] = DestinationPose{"map", 2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, true};
+    cfg.destinations["LOADING_STATION"] =
+        DestinationPose{"map", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, true};
+    return cfg;
+}
+
+VisionSample make_vision_sample(Clock::time_point now, std::int64_t stamp_ns,
+                                const std::string &color = "RED", bool dock_ok = true) {
+    VisionSample s;
+    s.received_at = now;
+    s.stamp_ns = stamp_ns;
+    s.ros_now_ns = stamp_ns;
+    s.frame_id = "workcell";
+    s.block_detected = true;
+    s.color = color;
+    s.block_in_pick_zone = true;
+    s.block_position_valid = true;
+    s.dock_pose_valid = dock_ok;
+    s.dock_aligned = dock_ok;
+    s.robot_stopped = dock_ok;
+    return s;
+}
+
+template <typename T> std::vector<T> collect_effects(const std::vector<FsmEffect> &effects) {
+    std::vector<T> out;
+    for (const auto &ef : effects) {
+        if (const auto *ptr = std::get_if<T>(&ef)) {
+            out.push_back(*ptr);
+        }
+    }
+    return out;
+}
+
+ParsedServerMessage make_task_start(const std::string &order_id, const std::string &kiosk_id = "KIOSK_A",
+                                    const std::string &color = "RED") {
+    ParsedServerMessage m;
+    m.type = ServerMessageType::TaskStart;
+    m.order_id = order_id;
+    m.kiosk_id = kiosk_id;
+    m.color = color;
+    return m;
+}
+
+ParsedServerMessage make_task_received(const std::string &order_id,
+                                       const std::string &kiosk_id = "KIOSK_A") {
+    ParsedServerMessage m;
+    m.type = ServerMessageType::TaskReceived;
+    m.order_id = order_id;
+    m.kiosk_id = kiosk_id;
+    return m;
+}
+
+ParsedServerMessage make_task_release(const std::string &order_id) {
+    ParsedServerMessage m;
+    m.type = ServerMessageType::TaskRelease;
+    m.order_id = order_id;
+    return m;
+}
+
+TEST(TaskFsmTest, JsonParseAndSerializeContractV1) {
+    const auto start = parse_server_frame(
+        R"({"v":1,"type":"task.start","kiosk_id":"KIOSK_A","order_id":"O-001","color":"RED"})");
+    EXPECT_EQ(start.type, ServerMessageType::TaskStart);
+    EXPECT_EQ(start.order_id, "O-001");
+
+    const auto bad = parse_server_frame(
+        R"({"v":1,"type":"task.start","kiosk_id":"KIOSK_A","order_id":"O-001","color":"YELLOW"})");
+    EXPECT_EQ(bad.type, ServerMessageType::Invalid);
+
+    TaskStatusSnapshot snap{"O-001", "KIOSK_A", "RED", 1, TaskState::Picking, "OK", ""};
+    const auto serialized = nlohmann::json::parse(serialize_task_status(snap));
+    EXPECT_EQ(serialized["v"], 1);
+    EXPECT_EQ(serialized["type"], "task.status");
+    EXPECT_EQ(serialized["seq"], 1);
+    EXPECT_EQ(serialized["state"], "PICKING");
+}
+
+TEST(TaskFsmTest, FullNormalOrderFlowWithParityAndRelease) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    fsm.on_ws_connected(t);
+
+    auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+    ASSERT_EQ(fsm.state(), TaskState::Picking);
+    ASSERT_EQ(fsm.seq(), 1U);
+    auto picks = collect_effects<SendPickAndPlaceGoalEffect>(ef);
+    ASSERT_EQ(picks.size(), 1U);
+    const auto pick_attempt = picks[0].attempt_id;
+
+    // WS and ROS status must emit matching seq.
+    auto ws_statuses = collect_effects<SendWsStatusEffect>(ef);
+    auto ros_statuses = collect_effects<PublishRosStatusEffect>(ef);
+    ASSERT_EQ(ws_statuses.size(), 1U);
+    ASSERT_EQ(ros_statuses.size(), 1U);
+    EXPECT_EQ(ws_statuses[0].snapshot.seq, 1U);
+    EXPECT_EQ(ros_statuses[0].snapshot.seq, 1U);
+
+    fsm.on_action_accepted(ActionKind::PickAndPlace, pick_attempt, "uuid-1", t);
+    ef = fsm.on_pick_result(pick_attempt, "uuid-1", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            true, t);
+    ASSERT_EQ(fsm.state(), TaskState::Transferring);
+    ASSERT_EQ(fsm.seq(), 2U);
+    auto transfers = collect_effects<SendTransferGoalEffect>(ef);
+    ASSERT_EQ(transfers.size(), 1U);
+    const auto transfer_attempt = transfers[0].attempt_id;
+
+    fsm.on_action_accepted(ActionKind::Transfer, transfer_attempt, "uuid-2", t);
+    ef = fsm.on_transfer_result(transfer_attempt, "uuid-2", ActionTerminalStatus::Succeeded, "OK",
+                                "", true, true, t);
+    ASSERT_EQ(fsm.state(), TaskState::WaitDock);
+    ASSERT_EQ(fsm.seq(), 3U);
+
+    // Hold valid dock sample for 1000ms.
+    t += std::chrono::milliseconds(100);
+    fsm.on_vision_sample(make_vision_sample(t, 1000000000LL), t);
+    EXPECT_EQ(fsm.state(), TaskState::WaitDock);
+    t += std::chrono::milliseconds(400);
+    fsm.on_vision_sample(make_vision_sample(t, 1400000000LL), t);
+    EXPECT_EQ(fsm.state(), TaskState::WaitDock);
+    t += std::chrono::milliseconds(400);
+    fsm.on_vision_sample(make_vision_sample(t, 1800000000LL), t);
+    EXPECT_EQ(fsm.state(), TaskState::WaitDock);
+    t += std::chrono::milliseconds(250);
+    ef = fsm.on_vision_sample(make_vision_sample(t, 2050000000LL), t);
+    ASSERT_EQ(fsm.state(), TaskState::Loading);
+    ASSERT_EQ(fsm.seq(), 4U);
+    auto loads = collect_effects<SendLoadGoalEffect>(ef);
+    ASSERT_EQ(loads.size(), 1U);
+    const auto load_attempt = loads[0].attempt_id;
+
+    fsm.on_action_accepted(ActionKind::Load, load_attempt, "uuid-3", t);
+    t += std::chrono::milliseconds(200);
+    fsm.on_vision_sample(make_vision_sample(t, 2250000000LL), t);
+    ef = fsm.on_load_result(load_attempt, "uuid-3", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            true, t);
+    ASSERT_EQ(fsm.state(), TaskState::Delivering);
+    ASSERT_EQ(fsm.seq(), 5U);
+    auto navs = collect_effects<SendNavigateGoalEffect>(ef);
+    ASSERT_EQ(navs.size(), 1U);
+    EXPECT_EQ(navs[0].destination_id, "KIOSK_A");
+    const auto deliver_attempt = navs[0].attempt_id;
+
+    fsm.on_action_accepted(ActionKind::NavigateDeliver, deliver_attempt, "uuid-4", t);
+    ef = fsm.on_navigate_result(ActionKind::NavigateDeliver, deliver_attempt, "uuid-4",
+                                ActionTerminalStatus::Succeeded, "", t);
+    ASSERT_EQ(fsm.state(), TaskState::WaitReceipt);
+    ASSERT_EQ(fsm.seq(), 6U);
+
+    // Wait indefinitely in WAIT_RECEIPT without auto-returning.
+    t += std::chrono::seconds(600);
+    ef = fsm.on_tick(t);
+    EXPECT_TRUE(ef.empty());
+    EXPECT_EQ(fsm.state(), TaskState::WaitReceipt);
+
+    // Wrong kiosk or order does not disrupt active order.
+    ef = fsm.on_server_message(make_task_received("O-999"), t);
+    auto errs = collect_effects<SendWsErrorEffect>(ef);
+    ASSERT_EQ(errs.size(), 1U);
+    EXPECT_EQ(errs[0].error_code, "ORDER_MISMATCH");
+    EXPECT_EQ(fsm.state(), TaskState::WaitReceipt);
+
+    ef = fsm.on_server_message(make_task_received("O-001"), t);
+    ASSERT_EQ(fsm.state(), TaskState::Returning);
+    ASSERT_EQ(fsm.seq(), 7U);
+    auto ret_navs = collect_effects<SendNavigateGoalEffect>(ef);
+    ASSERT_EQ(ret_navs.size(), 1U);
+    EXPECT_EQ(ret_navs[0].destination_id, "LOADING_STATION");
+    const auto return_attempt = ret_navs[0].attempt_id;
+
+    // Duplicate task.received only replies with current status, no second goal.
+    ef = fsm.on_server_message(make_task_received("O-001"), t);
+    EXPECT_EQ(collect_effects<SendNavigateGoalEffect>(ef).size(), 0U);
+    EXPECT_EQ(collect_effects<SendWsStatusEffect>(ef).size(), 1U);
+
+    fsm.on_action_accepted(ActionKind::NavigateReturn, return_attempt, "uuid-5", t);
+    ef = fsm.on_navigate_result(ActionKind::NavigateReturn, return_attempt, "uuid-5",
+                                ActionTerminalStatus::Succeeded, "", t);
+    ASSERT_EQ(fsm.state(), TaskState::Completed);
+    ASSERT_EQ(fsm.seq(), 8U);
+
+    // Remains COMPLETED until task.release arrives.
+    ef = fsm.on_server_message(make_task_release("O-001"), t);
+    ASSERT_EQ(fsm.state(), TaskState::Idle);
+    ASSERT_EQ(fsm.seq(), 0U);
+    EXPECT_FALSE(fsm.active_order().has_value());
+}
+
+TEST(TaskFsmTest, RejectsNotReadyWhenModeOrPoseOrServersInvalid) {
+    const auto t = Clock::now();
+
+    // Empty mode.
+    {
+        auto cfg = make_valid_config();
+        cfg.execution_mode = "";
+        TaskFsm fsm(cfg);
+        fsm.set_servers_ready(true);
+        auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+        auto errs = collect_effects<SendWsErrorEffect>(ef);
+        ASSERT_EQ(errs.size(), 1U);
+        EXPECT_EQ(errs[0].error_code, "NOT_READY");
+        EXPECT_EQ(fsm.state(), TaskState::Idle);
+    }
+
+    // TWIN mode must never control hardware.
+    {
+        auto cfg = make_valid_config();
+        cfg.execution_mode = "TWIN";
+        TaskFsm fsm(cfg);
+        fsm.set_servers_ready(true);
+        auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+        ASSERT_EQ(collect_effects<SendWsErrorEffect>(ef)[0].error_code, "NOT_READY");
+    }
+
+    // Invalid destination pose.
+    {
+        auto cfg = make_valid_config();
+        cfg.destinations["KIOSK_A"].valid = false;
+        TaskFsm fsm(cfg);
+        fsm.set_servers_ready(true);
+        auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+        ASSERT_EQ(collect_effects<SendWsErrorEffect>(ef)[0].error_code, "NOT_READY");
+    }
+
+    // Action servers not ready.
+    {
+        TaskFsm fsm(make_valid_config());
+        fsm.set_servers_ready(false);
+        auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+        ASSERT_EQ(collect_effects<SendWsErrorEffect>(ef)[0].error_code, "NOT_READY");
+    }
+}
+
+TEST(TaskFsmTest, DuplicateTaskStartBusyAndReconnectSyncHold) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    fsm.on_ws_connected(t);
+
+    auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+    const auto attempt = collect_effects<SendPickAndPlaceGoalEffect>(ef)[0].attempt_id;
+    fsm.on_action_accepted(ActionKind::PickAndPlace, attempt, "uuid-1", t);
+
+    // Different order returns BUSY.
+    ef = fsm.on_server_message(make_task_start("O-002"), t);
+    ASSERT_EQ(collect_effects<SendWsErrorEffect>(ef)[0].error_code, "BUSY");
+
+    // Same order returns status without re-issuing Goal.
+    ef = fsm.on_server_message(make_task_start("O-001"), t);
+    EXPECT_EQ(collect_effects<SendPickAndPlaceGoalEffect>(ef).size(), 0U);
+    EXPECT_EQ(collect_effects<SendWsStatusEffect>(ef).size(), 1U);
+
+    // Disconnect WS -> Pick succeeds -> must hold before starting Transfer.
+    fsm.on_ws_disconnected(t);
+    ef = fsm.on_pick_result(attempt, "uuid-1", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            true, t);
+    EXPECT_EQ(fsm.state(), TaskState::Picking);
+    EXPECT_EQ(collect_effects<SendTransferGoalEffect>(ef).size(), 0U);
+
+    // Reconnect WS -> sends PICKING -> server sends task.start sync -> resumes TRANSFERRING.
+    ef = fsm.on_ws_connected(t);
+    ASSERT_EQ(collect_effects<SendWsStatusEffect>(ef)[0].snapshot.state, TaskState::Picking);
+    ef = fsm.on_server_message(make_task_start("O-001"), t);
+    EXPECT_EQ(fsm.state(), TaskState::Transferring);
+    EXPECT_EQ(collect_effects<SendTransferGoalEffect>(ef).size(), 1U);
+}
+
+TEST(TaskFsmTest, IgnoresStaleCallbacksAndCatchesMissingConfirmations) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    fsm.on_ws_connected(t);
+
+    auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+    const auto attempt = collect_effects<SendPickAndPlaceGoalEffect>(ef)[0].attempt_id;
+    fsm.on_action_accepted(ActionKind::PickAndPlace, attempt, "uuid-real", t);
+
+    // Mismatched attempt_id and mismatched uuid must be ignored.
+    fsm.on_pick_result(attempt + 1, "uuid-real", ActionTerminalStatus::Succeeded, "OK", "", true,
+                       true, t);
+    EXPECT_EQ(fsm.state(), TaskState::Picking);
+    fsm.on_pick_result(attempt, "uuid-old", ActionTerminalStatus::Succeeded, "OK", "", true, true,
+                       t);
+    EXPECT_EQ(fsm.state(), TaskState::Picking);
+
+    // Contradictory confirmation (arm_clear=false with SUCCEEDED) -> RESULT_UNKNOWN.
+    ef = fsm.on_pick_result(attempt, "uuid-real", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            false, t);
+    EXPECT_EQ(fsm.state(), TaskState::Error);
+    auto statuses = collect_effects<SendWsStatusEffect>(ef);
+    ASSERT_EQ(statuses.size(), 1U);
+    EXPECT_EQ(statuses[0].snapshot.error_code, "RESULT_UNKNOWN");
+}
+
+TEST(TaskFsmTest, VisionRejectsWrongColorOrExpiredAndCancelsLoadingOnDockLoss) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    fsm.on_ws_connected(t);
+
+    auto ef = fsm.on_server_message(make_task_start("O-001", "KIOSK_A", "RED"), t);
+    const auto pick_attempt = collect_effects<SendPickAndPlaceGoalEffect>(ef)[0].attempt_id;
+    fsm.on_action_accepted(ActionKind::PickAndPlace, pick_attempt, "u1", t);
+    ef = fsm.on_pick_result(pick_attempt, "u1", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            true, t);
+
+    // Pre-stop sample before Transfer finishes must not count.
+    fsm.on_vision_sample(make_vision_sample(t, 500000000LL), t);
+
+    const auto transfer_attempt = collect_effects<SendTransferGoalEffect>(ef)[0].attempt_id;
+    fsm.on_action_accepted(ActionKind::Transfer, transfer_attempt, "u2", t);
+    t += std::chrono::milliseconds(100);
+    fsm.on_transfer_result(transfer_attempt, "u2", ActionTerminalStatus::Succeeded, "OK", "", true,
+                           true, t);
+    ASSERT_EQ(fsm.state(), TaskState::WaitDock);
+
+    // Wrong color sample must not advance.
+    t += std::chrono::milliseconds(100);
+    fsm.on_vision_sample(make_vision_sample(t, 600000000LL, "BLUE", true), t);
+    t += std::chrono::milliseconds(1200);
+    fsm.on_tick(t);
+    EXPECT_EQ(fsm.state(), TaskState::WaitDock);
+
+    // Valid RED sample held for >=1000ms advances to LOADING.
+    fsm.on_vision_sample(make_vision_sample(t, 1800000000LL, "RED", true), t);
+    t += std::chrono::milliseconds(400);
+    fsm.on_vision_sample(make_vision_sample(t, 2200000000LL, "RED", true), t);
+    t += std::chrono::milliseconds(400);
+    fsm.on_vision_sample(make_vision_sample(t, 2600000000LL, "RED", true), t);
+    t += std::chrono::milliseconds(250);
+    ef = fsm.on_vision_sample(make_vision_sample(t, 2850000000LL, "RED", true), t);
+    ASSERT_EQ(fsm.state(), TaskState::Loading);
+    const auto load_attempt = collect_effects<SendLoadGoalEffect>(ef)[0].attempt_id;
+    fsm.on_action_accepted(ActionKind::Load, load_attempt, "u3", t);
+
+    // Dock alignment lost during LOADING -> immediately cancel goal and enter ERROR(DOCK_INVALID).
+    t += std::chrono::milliseconds(100);
+    ef = fsm.on_vision_sample(make_vision_sample(t, 2950000000LL, "RED", false), t);
+    EXPECT_EQ(fsm.state(), TaskState::Error);
+    auto cancels = collect_effects<CancelActiveGoalEffect>(ef);
+    ASSERT_EQ(cancels.size(), 1U);
+    EXPECT_EQ(cancels[0].attempt_id, load_attempt);
+    EXPECT_EQ(fsm.snapshot().error_code, "DOCK_INVALID");
+}
+
+TEST(TaskFsmTest, TimeoutsTriggerCancelAndIgnoreLateSuccessAndShutdownCancels) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    fsm.on_ws_connected(t);
+
+    auto ef = fsm.on_server_message(make_task_start("O-001"), t);
+    const auto attempt = collect_effects<SendPickAndPlaceGoalEffect>(ef)[0].attempt_id;
+
+    // Accept timeout after 3000ms.
+    t += std::chrono::milliseconds(3001);
+    ef = fsm.on_tick(t);
+    EXPECT_EQ(fsm.state(), TaskState::Error);
+    EXPECT_EQ(fsm.snapshot().error_code, "TIMEOUT");
+    ASSERT_EQ(collect_effects<CancelActiveGoalEffect>(ef).size(), 1U);
+
+    // Late success callback must be ignored.
+    ef = fsm.on_pick_result(attempt, "late-uuid", ActionTerminalStatus::Succeeded, "OK", "", true,
+                            true, t);
+    EXPECT_EQ(fsm.state(), TaskState::Error);
+    EXPECT_EQ(collect_effects<SendTransferGoalEffect>(ef).size(), 0U);
+
+    // Shutdown cancels active goal in a fresh FSM.
+    TaskFsm fsm2(make_valid_config());
+    fsm2.set_servers_ready(true);
+    fsm2.on_ws_connected(t);
+    ef = fsm2.on_server_message(make_task_start("O-002"), t);
+    const auto attempt2 = collect_effects<SendPickAndPlaceGoalEffect>(ef)[0].attempt_id;
+    fsm2.on_action_accepted(ActionKind::PickAndPlace, attempt2, "u-shut", t);
+
+    ef = fsm2.on_shutdown(t);
+    auto cancels = collect_effects<CancelActiveGoalEffect>(ef);
+    ASSERT_EQ(cancels.size(), 1U);
+    EXPECT_EQ(cancels[0].goal_uuid, "u-shut");
+}
+
+} // namespace
+} // namespace rlp::task_manager

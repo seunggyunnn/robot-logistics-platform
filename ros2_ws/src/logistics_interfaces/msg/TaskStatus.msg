@@ -1,0 +1,40 @@
+# Task state vocabulary shared with WebSocket v1.
+string IDLE=IDLE
+string PICKING=PICKING
+string TRANSFERRING=TRANSFERRING
+string WAIT_DOCK=WAIT_DOCK
+string LOADING=LOADING
+string DELIVERING=DELIVERING
+string WAIT_RECEIPT=WAIT_RECEIPT
+string RETURNING=RETURNING
+string COMPLETED=COMPLETED
+string ERROR=ERROR
+
+# Result and protocol codes. Empty strings never signal success.
+string OK=OK
+string INVALID_REQUEST=INVALID_REQUEST
+string OUT_OF_STOCK=OUT_OF_STOCK
+string BUSY=BUSY
+string NOT_READY=NOT_READY
+string ORDER_MISMATCH=ORDER_MISMATCH
+string INVALID_STATE=INVALID_STATE
+string PICK_FAILED=PICK_FAILED
+string TRANSFER_FAILED=TRANSFER_FAILED
+string DOCK_INVALID=DOCK_INVALID
+string VISION_INVALID=VISION_INVALID
+string LOAD_FAILED=LOAD_FAILED
+string NAV_FAILED=NAV_FAILED
+string GOAL_REJECTED=GOAL_REJECTED
+string TIMEOUT=TIMEOUT
+string CANCELED=CANCELED
+string RESULT_UNKNOWN=RESULT_UNKNOWN
+string CONNECTION_LOST=CONNECTION_LOST
+
+std_msgs/Header header
+string order_id
+string kiosk_id
+string color
+uint32 seq
+string state
+string error_code
+string message

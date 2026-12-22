@@ -7,15 +7,18 @@
 namespace rlp::task_manager {
 namespace {
 
+using namespace std::chrono_literals;
+
 ActionTerminalStatus map_result_code(rclcpp_action::ResultCode code) {
+    using enum rclcpp_action::ResultCode;
     switch (code) {
-    case rclcpp_action::ResultCode::SUCCEEDED:
+    case SUCCEEDED:
         return ActionTerminalStatus::Succeeded;
-    case rclcpp_action::ResultCode::ABORTED:
+    case ABORTED:
         return ActionTerminalStatus::Aborted;
-    case rclcpp_action::ResultCode::CANCELED:
+    case CANCELED:
         return ActionTerminalStatus::Canceled;
-    case rclcpp_action::ResultCode::UNKNOWN:
+    case UNKNOWN:
         return ActionTerminalStatus::Unknown;
     }
     return ActionTerminalStatus::Unknown;
@@ -45,16 +48,16 @@ TaskManagerNode::TaskManagerNode(const rclcpp::NodeOptions &options)
     load_client_ = rclcpp_action::create_client<Load>(this, "/logistics/dobot/load");
     nav_client_ = rclcpp_action::create_client<NavigateToPose>(this, "/navigate_to_pose");
 
-    WebSocketCallbacks callbacks;
-    callbacks.on_connected = [this] { enqueue_ws_event(WsEvent::Kind::Connected, ""); };
-    callbacks.on_disconnected = [this](const std::string &reason) {
-        enqueue_ws_event(WsEvent::Kind::Disconnected, reason);
-    };
-    callbacks.on_message = [this](const std::string &payload) {
-        enqueue_ws_event(WsEvent::Kind::Message, payload);
-    };
-    callbacks.on_error = [this](const std::string &err) {
-        enqueue_ws_event(WsEvent::Kind::Error, err);
+    WebSocketCallbacks callbacks{
+        .on_connected = [this] { enqueue_ws_event(WsEvent::Kind::Connected, ""); },
+        .on_disconnected =
+            [this](const std::string &reason) {
+                enqueue_ws_event(WsEvent::Kind::Disconnected, reason);
+            },
+        .on_message =
+            [this](const std::string &payload) { enqueue_ws_event(WsEvent::Kind::Message, payload); },
+        .on_error =
+            [this](const std::string &err) { enqueue_ws_event(WsEvent::Kind::Error, err); },
     };
 
     ws_client_ =
@@ -64,7 +67,8 @@ TaskManagerNode::TaskManagerNode(const rclcpp::NodeOptions &options)
                      config_.execution_mode.c_str(), config_.ws_url.c_str());
     }
 
-    const auto tick_period = std::chrono::milliseconds(std::max<std::int64_t>(10, config_.tick_interval_ms));
+    const auto tick_period =
+        std::max(10ms, std::chrono::milliseconds(config_.tick_interval_ms));
     tick_timer_ = this->create_wall_timer(tick_period, [this] { on_tick(); });
 
     RCLCPP_INFO(this->get_logger(), "Task Manager 초기화 완료 (mode=%s, ws=%s)",
@@ -118,16 +122,17 @@ TaskManagerConfig TaskManagerNode::load_config() {
         "destination_ids", std::vector<std::string>{"KIOSK_A", "LOADING_STATION"});
     for (const std::string &id : dest_ids) {
         const std::string prefix = "destinations." + id + ".";
-        DestinationPose pose;
-        pose.frame_id = this->declare_parameter<std::string>(prefix + "frame_id", "map");
-        pose.x = this->declare_parameter<double>(prefix + "x", 0.0);
-        pose.y = this->declare_parameter<double>(prefix + "y", 0.0);
-        pose.z = this->declare_parameter<double>(prefix + "z", 0.0);
-        pose.qx = this->declare_parameter<double>(prefix + "qx", 0.0);
-        pose.qy = this->declare_parameter<double>(prefix + "qy", 0.0);
-        pose.qz = this->declare_parameter<double>(prefix + "qz", 0.0);
-        pose.qw = this->declare_parameter<double>(prefix + "qw", 1.0);
-        pose.valid = this->declare_parameter<bool>(prefix + "valid", false);
+        DestinationPose pose{
+            .frame_id = this->declare_parameter<std::string>(prefix + "frame_id", "map"),
+            .x = this->declare_parameter<double>(prefix + "x", 0.0),
+            .y = this->declare_parameter<double>(prefix + "y", 0.0),
+            .z = this->declare_parameter<double>(prefix + "z", 0.0),
+            .qx = this->declare_parameter<double>(prefix + "qx", 0.0),
+            .qy = this->declare_parameter<double>(prefix + "qy", 0.0),
+            .qz = this->declare_parameter<double>(prefix + "qz", 0.0),
+            .qw = this->declare_parameter<double>(prefix + "qw", 1.0),
+            .valid = this->declare_parameter<bool>(prefix + "valid", false),
+        };
         cfg.destinations.emplace(id, std::move(pose));
     }
     return cfg;
@@ -140,7 +145,7 @@ bool TaskManagerNode::are_action_servers_ready() const {
 
 void TaskManagerNode::enqueue_ws_event(WsEvent::Kind kind, std::string text) {
     std::lock_guard<std::mutex> lock(ws_mutex_);
-    ws_queue_.push_back(WsEvent{kind, std::move(text)});
+    ws_queue_.push_back(WsEvent{.kind = kind, .text = std::move(text)});
 }
 
 void TaskManagerNode::on_tick() {
@@ -158,17 +163,18 @@ void TaskManagerNode::on_tick() {
     const auto now = std::chrono::steady_clock::now();
 
     for (const auto &ev : events) {
+        using enum WsEvent::Kind;
         switch (ev.kind) {
-        case WsEvent::Kind::Connected:
+        case Connected:
             apply_effects(fsm_->on_ws_connected(now));
             break;
-        case WsEvent::Kind::Disconnected:
+        case Disconnected:
             apply_effects(fsm_->on_ws_disconnected(now));
             break;
-        case WsEvent::Kind::Message:
+        case Message:
             apply_effects(fsm_->on_server_message(parse_server_frame(ev.text), now));
             break;
-        case WsEvent::Kind::Error:
+        case Error:
             RCLCPP_WARN(this->get_logger(), "[WS] %s", ev.text.c_str());
             break;
         }
@@ -182,65 +188,68 @@ void TaskManagerNode::on_vision_msg(const VisionStatusMsg::SharedPtr msg) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    VisionSample sample;
-    sample.received_at = now;
-    sample.stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds();
-    sample.ros_now_ns = this->now().nanoseconds();
-    sample.frame_id = msg->header.frame_id;
-    sample.block_detected = msg->block_detected;
-    sample.color = msg->color;
-    sample.block_in_pick_zone = msg->block_in_pick_zone;
-    sample.block_position_valid = msg->block_position_valid;
-    sample.dock_pose_valid = msg->dock_pose_valid;
-    sample.dock_aligned = msg->dock_aligned;
-    sample.robot_stopped = msg->robot_stopped;
+    VisionSample sample{
+        .received_at = now,
+        .stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds(),
+        .ros_now_ns = this->now().nanoseconds(),
+        .frame_id = msg->header.frame_id,
+        .block_detected = msg->block_detected,
+        .color = msg->color,
+        .block_in_pick_zone = msg->block_in_pick_zone,
+        .block_position_valid = msg->block_position_valid,
+        .dock_pose_valid = msg->dock_pose_valid,
+        .dock_aligned = msg->dock_aligned,
+        .robot_stopped = msg->robot_stopped,
+    };
 
     fsm_->set_servers_ready(are_action_servers_ready());
     apply_effects(fsm_->on_vision_sample(sample, now));
 }
 
-void TaskManagerNode::apply_effects(const std::vector<FsmEffect> &effects) {
-    for (const auto &effect : effects) {
-        if (const auto *ws_status = std::get_if<SendWsStatusEffect>(&effect)) {
+void TaskManagerNode::apply_effects(std::span<const FsmEffect> effects) {
+    const auto visitor = Overloaded{
+        [this](const SendWsStatusEffect &ws_status) {
             if (ws_client_) {
-                ws_client_->send(serialize_task_status(ws_status->snapshot));
+                ws_client_->send(serialize_task_status(ws_status.snapshot));
             }
-        } else if (const auto *ws_error = std::get_if<SendWsErrorEffect>(&effect)) {
+        },
+        [this](const SendWsErrorEffect &ws_error) {
             if (ws_client_) {
-                ws_client_->send(serialize_error_frame(ws_error->order_id, ws_error->error_code,
-                                                       ws_error->message, ws_error->request_id));
+                ws_client_->send(serialize_error_frame(ws_error.order_id, ws_error.error_code,
+                                                       ws_error.message, ws_error.request_id));
             }
-        } else if (const auto *ros_status = std::get_if<PublishRosStatusEffect>(&effect)) {
+        },
+        [this](const PublishRosStatusEffect &ros_status) {
             TaskStatusMsg msg;
             msg.header.stamp = this->now();
             msg.header.frame_id = "";
-            msg.order_id = ros_status->snapshot.order_id;
-            msg.kiosk_id = ros_status->snapshot.kiosk_id;
-            msg.color = ros_status->snapshot.color;
-            msg.seq = ros_status->snapshot.seq;
-            msg.state = std::string(to_string(ros_status->snapshot.state));
-            msg.error_code = ros_status->snapshot.error_code;
-            msg.message = ros_status->snapshot.message;
+            msg.order_id = ros_status.snapshot.order_id;
+            msg.kiosk_id = ros_status.snapshot.kiosk_id;
+            msg.color = ros_status.snapshot.color;
+            msg.seq = ros_status.snapshot.seq;
+            msg.state = std::string(to_string(ros_status.snapshot.state));
+            msg.error_code = ros_status.snapshot.error_code;
+            msg.message = ros_status.snapshot.message;
             task_status_pub_->publish(msg);
-        } else if (const auto *pick = std::get_if<SendPickAndPlaceGoalEffect>(&effect)) {
-            send_pick_goal(*pick);
-        } else if (const auto *transfer = std::get_if<SendTransferGoalEffect>(&effect)) {
-            send_transfer_goal(*transfer);
-        } else if (const auto *load = std::get_if<SendLoadGoalEffect>(&effect)) {
-            send_load_goal(*load);
-        } else if (const auto *nav = std::get_if<SendNavigateGoalEffect>(&effect)) {
-            send_navigate_goal(*nav);
-        } else if (const auto *cancel = std::get_if<CancelActiveGoalEffect>(&effect)) {
-            cancel_goal(*cancel);
-        } else if (const auto *log = std::get_if<LogEventEffect>(&effect)) {
-            if (log->is_error) {
+        },
+        [this](const SendPickAndPlaceGoalEffect &pick) { send_pick_goal(pick); },
+        [this](const SendTransferGoalEffect &transfer) { send_transfer_goal(transfer); },
+        [this](const SendLoadGoalEffect &load) { send_load_goal(load); },
+        [this](const SendNavigateGoalEffect &nav) { send_navigate_goal(nav); },
+        [this](const CancelActiveGoalEffect &cancel) { cancel_goal(cancel); },
+        [this](const LogEventEffect &log) {
+            if (log.is_error) {
                 RCLCPP_ERROR(this->get_logger(), "[%s] %s", config_.execution_mode.c_str(),
-                             log->message.c_str());
+                             log.message.c_str());
             } else {
                 RCLCPP_INFO(this->get_logger(), "[%s] %s", config_.execution_mode.c_str(),
-                            log->message.c_str());
+                            log.message.c_str());
             }
-        }
+        },
+    };
+
+    for (const auto &effect : effects) {
+        std::visit(visitor, effect);
     }
 }
 

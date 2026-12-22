@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 
 #include "logistics_task_manager/task_state.hpp"
 
@@ -13,6 +14,8 @@ struct Order {
     std::string order_id;
     std::string kiosk_id;
     std::string color;
+
+    [[nodiscard]] bool operator==(const Order &) const = default;
 };
 
 struct DestinationPose {
@@ -25,6 +28,8 @@ struct DestinationPose {
     double qz = 0.0;
     double qw = 1.0;
     bool valid = false;
+
+    [[nodiscard]] bool operator==(const DestinationPose &) const = default;
 };
 
 struct VisionSample {
@@ -49,6 +54,8 @@ struct TaskStatusSnapshot {
     TaskState state = TaskState::Idle;
     std::string error_code = std::string(kErrorOk);
     std::string message;
+
+    [[nodiscard]] bool operator==(const TaskStatusSnapshot &) const = default;
 };
 
 struct TaskManagerConfig {
@@ -90,9 +97,11 @@ struct ParsedServerMessage {
     std::string parse_error;
 };
 
-std::string serialize_task_status(const TaskStatusSnapshot &snapshot);
-std::string serialize_error_frame(const std::string &order_id, const std::string &error_code,
-                                  const std::string &message, const std::string &request_id = "");
-ParsedServerMessage parse_server_frame(const std::string &raw_json);
+[[nodiscard]] std::string serialize_task_status(const TaskStatusSnapshot &snapshot);
+[[nodiscard]] std::string serialize_error_frame(const std::string &order_id,
+                                                const std::string &error_code,
+                                                const std::string &message,
+                                                const std::string &request_id = "");
+[[nodiscard]] ParsedServerMessage parse_server_frame(std::string_view raw_json);
 
 } // namespace rlp::task_manager

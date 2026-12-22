@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
 #include <string_view>
 
 namespace rlp::task_manager {
@@ -28,6 +31,26 @@ inline constexpr std::string_view kErrorTimeout = "TIMEOUT";
 inline constexpr std::string_view kErrorCanceled = "CANCELED";
 inline constexpr std::string_view kErrorResultUnknown = "RESULT_UNKNOWN";
 inline constexpr std::string_view kErrorConnectionLost = "CONNECTION_LOST";
+
+inline constexpr std::array<std::string_view, 3> kValidColors{
+    "RED",
+    "GREEN",
+    "BLUE",
+};
+
+inline constexpr std::array<std::string_view, 17> kErrorCodes{
+    kErrorInvalidRequest, kErrorOutOfStock,    kErrorBusy,          kErrorNotReady,
+    kErrorOrderMismatch,  kErrorInvalidState,  kErrorPickFailed,    kErrorTransferFailed,
+    kErrorDockInvalid,    kErrorVisionInvalid, kErrorLoadFailed,    kErrorNavFailed,
+    kErrorGoalRejected,   kErrorTimeout,       kErrorCanceled,      kErrorResultUnknown,
+    kErrorConnectionLost,
+};
+
+inline constexpr std::array<std::string_view, 3> kSupportedExecutionModes{
+    "REAL",
+    "MOCK",
+    "SIM",
+};
 
 enum class TaskState : std::uint8_t {
     Idle = 0,
@@ -58,79 +81,76 @@ enum class ActionTerminalStatus : std::uint8_t {
     Unknown = 3,
 };
 
-constexpr std::string_view to_string(TaskState state) noexcept {
+[[nodiscard]] constexpr std::string_view to_string(TaskState state) noexcept {
+    using enum TaskState;
     switch (state) {
-    case TaskState::Idle:
+    case Idle:
         return "IDLE";
-    case TaskState::Picking:
+    case Picking:
         return "PICKING";
-    case TaskState::Transferring:
+    case Transferring:
         return "TRANSFERRING";
-    case TaskState::WaitDock:
+    case WaitDock:
         return "WAIT_DOCK";
-    case TaskState::Loading:
+    case Loading:
         return "LOADING";
-    case TaskState::Delivering:
+    case Delivering:
         return "DELIVERING";
-    case TaskState::WaitReceipt:
+    case WaitReceipt:
         return "WAIT_RECEIPT";
-    case TaskState::Returning:
+    case Returning:
         return "RETURNING";
-    case TaskState::Completed:
+    case Completed:
         return "COMPLETED";
-    case TaskState::Error:
+    case Error:
         return "ERROR";
     }
     return "ERROR";
 }
 
-constexpr std::string_view to_string(ActionKind kind) noexcept {
+[[nodiscard]] constexpr std::string_view to_string(ActionKind kind) noexcept {
+    using enum ActionKind;
     switch (kind) {
-    case ActionKind::None:
+    case None:
         return "NONE";
-    case ActionKind::PickAndPlace:
+    case PickAndPlace:
         return "PICK_AND_PLACE";
-    case ActionKind::Transfer:
+    case Transfer:
         return "TRANSFER";
-    case ActionKind::Load:
+    case Load:
         return "LOAD";
-    case ActionKind::NavigateDeliver:
+    case NavigateDeliver:
         return "NAVIGATE_DELIVER";
-    case ActionKind::NavigateReturn:
+    case NavigateReturn:
         return "NAVIGATE_RETURN";
     }
     return "NONE";
 }
 
-constexpr bool is_valid_id(std::string_view value) noexcept {
+[[nodiscard]] constexpr bool is_valid_id(std::string_view value) noexcept {
     if (value.empty() || value.size() > 64) {
         return false;
     }
-    for (const char ch : value) {
+    return std::ranges::all_of(value, [](const char ch) noexcept {
         const bool alpha = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
         const bool digit = (ch >= '0' && ch <= '9');
-        if (!alpha && !digit && ch != '_' && ch != '-') {
-            return false;
-        }
-    }
-    return true;
+        return alpha || digit || ch == '_' || ch == '-';
+    });
 }
 
-constexpr bool is_valid_color(std::string_view color) noexcept {
-    return color == "RED" || color == "GREEN" || color == "BLUE";
+[[nodiscard]] constexpr bool is_valid_color(std::string_view color) noexcept {
+    return std::ranges::any_of(kValidColors,
+                               [color](const std::string_view item) noexcept { return item == color; });
 }
 
-constexpr bool is_valid_error_code(std::string_view code) noexcept {
-    return code == kErrorInvalidRequest || code == kErrorOutOfStock || code == kErrorBusy ||
-           code == kErrorNotReady || code == kErrorOrderMismatch || code == kErrorInvalidState ||
-           code == kErrorPickFailed || code == kErrorTransferFailed || code == kErrorDockInvalid ||
-           code == kErrorVisionInvalid || code == kErrorLoadFailed || code == kErrorNavFailed ||
-           code == kErrorGoalRejected || code == kErrorTimeout || code == kErrorCanceled ||
-           code == kErrorResultUnknown || code == kErrorConnectionLost;
+[[nodiscard]] constexpr bool is_valid_error_code(std::string_view code) noexcept {
+    return std::ranges::any_of(kErrorCodes,
+                               [code](const std::string_view item) noexcept { return item == code; });
 }
 
-constexpr bool is_supported_execution_mode(std::string_view mode) noexcept {
-    return mode == "REAL" || mode == "MOCK" || mode == "SIM";
+[[nodiscard]] constexpr bool is_supported_execution_mode(std::string_view mode) noexcept {
+    return std::ranges::any_of(kSupportedExecutionModes,
+                               [mode](const std::string_view item) noexcept { return item == mode; });
 }
 
 } // namespace rlp::task_manager

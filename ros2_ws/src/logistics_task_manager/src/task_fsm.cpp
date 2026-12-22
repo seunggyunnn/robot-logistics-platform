@@ -1,6 +1,9 @@
 #include "logistics_task_manager/task_fsm.hpp"
 
-#include <sstream>
+#include <algorithm>
+#include <array>
+#include <ranges>
+#include <span>
 #include <utility>
 
 #include <nlohmann/json.hpp>
@@ -8,16 +11,21 @@
 namespace rlp::task_manager {
 namespace {
 
-bool has_exact_keys(const nlohmann::json &obj, std::initializer_list<const char *> keys) {
+using namespace std::chrono_literals;
+
+constexpr std::array<std::string_view, 5> kTaskStartKeys{"v", "type", "kiosk_id", "order_id",
+                                                         "color"};
+constexpr std::array<std::string_view, 4> kTaskReceivedKeys{"v", "type", "kiosk_id", "order_id"};
+constexpr std::array<std::string_view, 3> kTaskReleaseKeys{"v", "type", "order_id"};
+constexpr std::array<std::string_view, 6> kErrorKeys{"v", "type", "request_id", "order_id",
+                                                     "error_code", "message"};
+
+bool has_exact_keys(const nlohmann::json &obj, std::span<const std::string_view> keys) {
     if (!obj.is_object() || obj.size() != keys.size()) {
         return false;
     }
-    for (const char *key : keys) {
-        if (!obj.contains(key)) {
-            return false;
-        }
-    }
-    return true;
+    return std::ranges::all_of(
+        keys, [&obj](const std::string_view key) { return obj.contains(std::string(key)); });
 }
 
 bool get_string_field(const nlohmann::json &obj, const char *key, std::string &out) {
@@ -30,36 +38,38 @@ bool get_string_field(const nlohmann::json &obj, const char *key, std::string &o
 }
 
 std::chrono::milliseconds timeout_for_kind(const TaskManagerConfig &cfg, ActionKind kind) {
+    using enum ActionKind;
     switch (kind) {
-    case ActionKind::PickAndPlace:
+    case PickAndPlace:
         return std::chrono::milliseconds(cfg.picking_timeout_ms);
-    case ActionKind::Transfer:
+    case Transfer:
         return std::chrono::milliseconds(cfg.transferring_timeout_ms);
-    case ActionKind::Load:
+    case Load:
         return std::chrono::milliseconds(cfg.loading_timeout_ms);
-    case ActionKind::NavigateDeliver:
+    case NavigateDeliver:
         return std::chrono::milliseconds(cfg.delivering_timeout_ms);
-    case ActionKind::NavigateReturn:
+    case NavigateReturn:
         return std::chrono::milliseconds(cfg.returning_timeout_ms);
-    case ActionKind::None:
-        return std::chrono::milliseconds(0);
+    case None:
+        return 0ms;
     }
-    return std::chrono::milliseconds(0);
+    return 0ms;
 }
 
 std::string_view evaluate_device_result(ActionTerminalStatus status, const std::string &error_code,
                                         bool confirm_a, bool confirm_b,
                                         std::string_view default_fail_code) {
-    if (status == ActionTerminalStatus::Succeeded) {
+    using enum ActionTerminalStatus;
+    if (status == Succeeded) {
         if (error_code == kErrorOk && confirm_a && confirm_b) {
             return kErrorOk;
         }
         return kErrorResultUnknown;
     }
-    if (status == ActionTerminalStatus::Unknown) {
+    if (status == Unknown) {
         return kErrorResultUnknown;
     }
-    if (status == ActionTerminalStatus::Canceled) {
+    if (status == Canceled) {
         if (is_valid_error_code(error_code) && error_code != kErrorOk) {
             return error_code;
         }
@@ -101,7 +111,7 @@ std::string serialize_error_frame(const std::string &order_id, const std::string
     return frame.dump();
 }
 
-ParsedServerMessage parse_server_frame(const std::string &raw_json) {
+ParsedServerMessage parse_server_frame(std::string_view raw_json) {
     ParsedServerMessage out;
     if (raw_json.size() > kMaxWsFrameBytes) {
         out.parse_error = "WebSocket 프레임 크기가 허용 한도를 초과했습니다.";
@@ -127,7 +137,7 @@ ParsedServerMessage parse_server_frame(const std::string &raw_json) {
     }
 
     if (type == "task.start") {
-        if (!has_exact_keys(json, {"v", "type", "kiosk_id", "order_id", "color"}) ||
+        if (!has_exact_keys(json, kTaskStartKeys) ||
             !get_string_field(json, "kiosk_id", out.kiosk_id) ||
             !get_string_field(json, "order_id", out.order_id) ||
             !get_string_field(json, "color", out.color) || !is_valid_id(out.kiosk_id) ||
@@ -140,7 +150,7 @@ ParsedServerMessage parse_server_frame(const std::string &raw_json) {
     }
 
     if (type == "task.received") {
-        if (!has_exact_keys(json, {"v", "type", "kiosk_id", "order_id"}) ||
+        if (!has_exact_keys(json, kTaskReceivedKeys) ||
             !get_string_field(json, "kiosk_id", out.kiosk_id) ||
             !get_string_field(json, "order_id", out.order_id) || !is_valid_id(out.kiosk_id) ||
             !is_valid_id(out.order_id)) {
@@ -152,7 +162,7 @@ ParsedServerMessage parse_server_frame(const std::string &raw_json) {
     }
 
     if (type == "task.release") {
-        if (!has_exact_keys(json, {"v", "type", "order_id"}) ||
+        if (!has_exact_keys(json, kTaskReleaseKeys) ||
             !get_string_field(json, "order_id", out.order_id) || !is_valid_id(out.order_id)) {
             out.parse_error = "task.release 필드가 규격과 다릅니다.";
             return out;
@@ -162,7 +172,7 @@ ParsedServerMessage parse_server_frame(const std::string &raw_json) {
     }
 
     if (type == "error") {
-        if (!has_exact_keys(json, {"v", "type", "request_id", "order_id", "error_code", "message"}) ||
+        if (!has_exact_keys(json, kErrorKeys) ||
             !get_string_field(json, "request_id", out.request_id) ||
             !get_string_field(json, "order_id", out.order_id) ||
             !get_string_field(json, "error_code", out.error_code) ||
@@ -182,16 +192,24 @@ TaskFsm::TaskFsm(TaskManagerConfig config) : config_(std::move(config)) {}
 
 TaskStatusSnapshot TaskFsm::snapshot() const {
     if (!active_order_ || state_ == TaskState::Idle) {
-        return TaskStatusSnapshot{"", "", "", 0, TaskState::Idle, std::string(kErrorOk), ""};
+        return TaskStatusSnapshot{
+            .order_id = "",
+            .kiosk_id = "",
+            .color = "",
+            .seq = 0,
+            .state = TaskState::Idle,
+            .error_code = std::string(kErrorOk),
+            .message = "",
+        };
     }
     return TaskStatusSnapshot{
-        active_order_->order_id,
-        active_order_->kiosk_id,
-        active_order_->color,
-        seq_,
-        state_,
-        state_ == TaskState::Error ? error_code_ : std::string(kErrorOk),
-        state_ == TaskState::Error ? error_message_ : std::string(),
+        .order_id = active_order_->order_id,
+        .kiosk_id = active_order_->kiosk_id,
+        .color = active_order_->color,
+        .seq = seq_,
+        .state = state_,
+        .error_code = state_ == TaskState::Error ? error_code_ : std::string(kErrorOk),
+        .message = state_ == TaskState::Error ? error_message_ : std::string(),
     };
 }
 
@@ -201,7 +219,7 @@ std::vector<FsmEffect> TaskFsm::on_ws_connected(std::chrono::steady_clock::time_
     ws_synced_ = (state_ == TaskState::Idle || state_ == TaskState::Error);
     log_info("WebSocket 연결됨, 현재 상태 전송 (" + std::to_string(elapsed_ms(now)) + "ms)",
              effects);
-    effects.push_back(SendWsStatusEffect{snapshot()});
+    effects.push_back(SendWsStatusEffect{.snapshot = snapshot()});
     return effects;
 }
 
@@ -217,24 +235,27 @@ std::vector<FsmEffect> TaskFsm::on_ws_disconnected(std::chrono::steady_clock::ti
 
 std::vector<FsmEffect> TaskFsm::on_server_message(const ParsedServerMessage &msg,
                                                   std::chrono::steady_clock::time_point now) {
-    if (msg.type == ServerMessageType::Invalid) {
+    using enum ServerMessageType;
+    if (msg.type == Invalid) {
         std::vector<FsmEffect> effects;
-        effects.push_back(SendWsErrorEffect{msg.request_id, msg.order_id,
-                                            std::string(kErrorInvalidRequest), msg.parse_error});
+        effects.push_back(SendWsErrorEffect{.request_id = msg.request_id,
+                                            .order_id = msg.order_id,
+                                            .error_code = std::string(kErrorInvalidRequest),
+                                            .message = msg.parse_error});
         log_error("잘못된 서버 메시지 거절: " + msg.parse_error, effects);
         return effects;
     }
 
-    if (msg.type == ServerMessageType::Error) {
+    if (msg.type == Error) {
         std::vector<FsmEffect> effects;
         log_error("서버 오류 알림 수신 code=" + msg.error_code + " msg=" + msg.message, effects);
         return effects;
     }
 
-    if (msg.type == ServerMessageType::TaskStart) {
+    if (msg.type == TaskStart) {
         return handle_task_start(msg, now);
     }
-    if (msg.type == ServerMessageType::TaskReceived) {
+    if (msg.type == TaskReceived) {
         return handle_task_received(msg, now);
     }
     return handle_task_release(msg, now);
@@ -245,26 +266,36 @@ std::vector<FsmEffect> TaskFsm::handle_task_start(const ParsedServerMessage &msg
     std::vector<FsmEffect> effects;
 
     if (state_ == TaskState::Idle) {
-        if (terminated_orders_.count(msg.order_id) > 0) {
-            effects.push_back(SendWsErrorEffect{
-                "", msg.order_id, std::string(kErrorInvalidState), "이미 종료된 주문입니다."});
+        if (terminated_orders_.contains(msg.order_id)) {
+            effects.push_back(SendWsErrorEffect{.request_id = "",
+                                                .order_id = msg.order_id,
+                                                .error_code = std::string(kErrorInvalidState),
+                                                .message = "이미 종료된 주문입니다."});
             return effects;
         }
         if (shutting_down_) {
-            effects.push_back(SendWsErrorEffect{
-                "", msg.order_id, std::string(kErrorNotReady), "Task Manager가 종료 중입니다."});
+            effects.push_back(SendWsErrorEffect{.request_id = "",
+                                                .order_id = msg.order_id,
+                                                .error_code = std::string(kErrorNotReady),
+                                                .message = "Task Manager가 종료 중입니다."});
             return effects;
         }
         std::string reason;
         if (!validate_start_preconditions(msg.kiosk_id, reason)) {
-            effects.push_back(
-                SendWsErrorEffect{"", msg.order_id, std::string(kErrorNotReady), reason});
+            effects.push_back(SendWsErrorEffect{.request_id = "",
+                                                .order_id = msg.order_id,
+                                                .error_code = std::string(kErrorNotReady),
+                                                .message = reason});
             log_error("작업 시작 보류(NOT_READY): order=" + msg.order_id + " reason=" + reason,
                       effects);
             return effects;
         }
 
-        active_order_ = Order{msg.order_id, msg.kiosk_id, msg.color};
+        active_order_ = Order{
+            .order_id = msg.order_id,
+            .kiosk_id = msg.kiosk_id,
+            .color = msg.color,
+        };
         order_started_at_ = now;
         ws_synced_ = true;
         pending_advance_ = PendingAdvance::None;
@@ -274,12 +305,15 @@ std::vector<FsmEffect> TaskFsm::handle_task_start(const ParsedServerMessage &msg
 
     if (active_order_ && active_order_->order_id == msg.order_id) {
         if (active_order_->kiosk_id != msg.kiosk_id || active_order_->color != msg.color) {
-            effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorOrderMismatch),
-                                                "진행 중인 주문 정보와 일치하지 않습니다."});
+            effects.push_back(
+                SendWsErrorEffect{.request_id = "",
+                                  .order_id = msg.order_id,
+                                  .error_code = std::string(kErrorOrderMismatch),
+                                  .message = "진행 중인 주문 정보와 일치하지 않습니다."});
             return effects;
         }
         ws_synced_ = true;
-        effects.push_back(SendWsStatusEffect{snapshot()});
+        effects.push_back(SendWsStatusEffect{.snapshot = snapshot()});
         log_info("동일 주문 동기화 확인: order=" + msg.order_id +
                      " state=" + std::string(to_string(state_)),
                  effects);
@@ -288,8 +322,10 @@ std::vector<FsmEffect> TaskFsm::handle_task_start(const ParsedServerMessage &msg
     }
 
     effects.push_back(
-        SendWsErrorEffect{"", msg.order_id, std::string(kErrorBusy),
-                          "이미 다른 주문을 처리 중이거나 오류 확인 대기 중입니다."});
+        SendWsErrorEffect{.request_id = "",
+                          .order_id = msg.order_id,
+                          .error_code = std::string(kErrorBusy),
+                          .message = "이미 다른 주문을 처리 중이거나 오류 확인 대기 중입니다."});
     log_error("중복/타 주문 시작 거절(BUSY): req_order=" + msg.order_id, effects);
     return effects;
 }
@@ -299,34 +335,46 @@ std::vector<FsmEffect> TaskFsm::handle_task_received(const ParsedServerMessage &
     std::vector<FsmEffect> effects;
     if (!active_order_ || active_order_->order_id != msg.order_id ||
         active_order_->kiosk_id != msg.kiosk_id) {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorOrderMismatch),
-                                            "현재 주문과 키오스크 정보가 일치하지 않습니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorOrderMismatch),
+                              .message = "현재 주문과 키오스크 정보가 일치하지 않습니다."});
         return effects;
     }
 
     if (state_ == TaskState::Returning || state_ == TaskState::Completed) {
-        effects.push_back(SendWsStatusEffect{snapshot()});
+        effects.push_back(SendWsStatusEffect{.snapshot = snapshot()});
         log_info("중복 수령 확인 무시 및 현재 상태 회신: order=" + msg.order_id, effects);
         return effects;
     }
 
     if (state_ != TaskState::WaitReceipt) {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorInvalidState),
-                                            "WAIT_RECEIPT 상태에서만 수령을 처리할 수 있습니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorInvalidState),
+                              .message = "WAIT_RECEIPT 상태에서만 수령을 처리할 수 있습니다."});
         return effects;
     }
 
     if (shutting_down_ || !ws_connected_ || !ws_synced_ || !servers_ready_) {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorNotReady),
-                                            "복귀 시작을 위한 연결 또는 장비 준비가 필요합니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorNotReady),
+                              .message = "복귀 시작을 위한 연결 또는 장비 준비가 필요합니다."});
         return effects;
     }
 
     const auto dest_it = config_.destinations.find(std::string(kLoadingStationId));
     if (dest_it == config_.destinations.end() || !dest_it->second.valid ||
         dest_it->second.frame_id != "map") {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorNotReady),
-                                            "적재 지점(LOADING_STATION) 좌표가 유효하지 않습니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorNotReady),
+                              .message = "적재 지점(LOADING_STATION) 좌표가 유효하지 않습니다."});
         return effects;
     }
 
@@ -338,17 +386,23 @@ std::vector<FsmEffect> TaskFsm::handle_task_release(const ParsedServerMessage &m
                                                     std::chrono::steady_clock::time_point now) {
     std::vector<FsmEffect> effects;
     if (state_ == TaskState::Idle) {
-        effects.push_back(SendWsStatusEffect{snapshot()});
+        effects.push_back(SendWsStatusEffect{.snapshot = snapshot()});
         return effects;
     }
     if (!active_order_ || active_order_->order_id != msg.order_id) {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorOrderMismatch),
-                                            "해제할 주문 ID가 현재 주문과 일치하지 않습니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorOrderMismatch),
+                              .message = "해제할 주문 ID가 현재 주문과 일치하지 않습니다."});
         return effects;
     }
     if (state_ != TaskState::Completed) {
-        effects.push_back(SendWsErrorEffect{"", msg.order_id, std::string(kErrorInvalidState),
-                                            "COMPLETED 상태에서만 작업을 해제할 수 있습니다."});
+        effects.push_back(
+            SendWsErrorEffect{.request_id = "",
+                              .order_id = msg.order_id,
+                              .error_code = std::string(kErrorInvalidState),
+                              .message = "COMPLETED 상태에서만 작업을 해제할 수 있습니다."});
         return effects;
     }
 
@@ -621,8 +675,10 @@ std::vector<FsmEffect> TaskFsm::on_shutdown(std::chrono::steady_clock::time_poin
     std::vector<FsmEffect> effects;
     shutting_down_ = true;
     if (active_action_) {
-        effects.push_back(CancelActiveGoalEffect{active_action_->kind, active_action_->attempt_id,
-                                                 active_action_->goal_uuid, "노드 종료 요청"});
+        effects.push_back(CancelActiveGoalEffect{.kind = active_action_->kind,
+                                                 .attempt_id = active_action_->attempt_id,
+                                                 .goal_uuid = active_action_->goal_uuid,
+                                                 .reason = "노드 종료 요청"});
         active_action_.reset();
     }
     log_info("Task Manager 종료 처리 완료 (" + std::to_string(elapsed_ms(now)) + "ms)", effects);
@@ -641,24 +697,27 @@ bool TaskFsm::matches_active_result(ActionKind expected_kind, std::uint64_t atte
     }
 
     TaskState expected_state = TaskState::Idle;
-    switch (expected_kind) {
-    case ActionKind::PickAndPlace:
-        expected_state = TaskState::Picking;
-        break;
-    case ActionKind::Transfer:
-        expected_state = TaskState::Transferring;
-        break;
-    case ActionKind::Load:
-        expected_state = TaskState::Loading;
-        break;
-    case ActionKind::NavigateDeliver:
-        expected_state = TaskState::Delivering;
-        break;
-    case ActionKind::NavigateReturn:
-        expected_state = TaskState::Returning;
-        break;
-    case ActionKind::None:
-        return false;
+    {
+        using enum ActionKind;
+        switch (expected_kind) {
+        case PickAndPlace:
+            expected_state = TaskState::Picking;
+            break;
+        case Transfer:
+            expected_state = TaskState::Transferring;
+            break;
+        case Load:
+            expected_state = TaskState::Loading;
+            break;
+        case NavigateDeliver:
+            expected_state = TaskState::Delivering;
+            break;
+        case NavigateReturn:
+            expected_state = TaskState::Returning;
+            break;
+        case None:
+            return false;
+        }
     }
 
     if (state_ != expected_state || active_action_->kind != expected_kind ||
@@ -781,14 +840,15 @@ void TaskFsm::resume_pending_advance(std::chrono::steady_clock::time_point now,
     const PendingAdvance pending = pending_advance_;
     pending_advance_ = PendingAdvance::None;
 
+    using enum PendingAdvance;
     switch (pending) {
-    case PendingAdvance::ToTransferring:
+    case ToTransferring:
         begin_transferring(now, effects);
         break;
-    case PendingAdvance::ToWaitDock:
+    case ToWaitDock:
         begin_wait_dock(now, effects);
         break;
-    case PendingAdvance::ToLoading: {
+    case ToLoading: {
         std::string reason;
         if (latest_vision_ && is_vision_fresh_and_ordered(*latest_vision_, now, reason) &&
             is_dock_ready(*latest_vision_)) {
@@ -799,16 +859,16 @@ void TaskFsm::resume_pending_advance(std::chrono::steady_clock::time_point now,
         }
         break;
     }
-    case PendingAdvance::ToDelivering:
+    case ToDelivering:
         begin_delivering(now, effects);
         break;
-    case PendingAdvance::ToWaitReceipt:
+    case ToWaitReceipt:
         enter_wait_receipt(now, effects);
         break;
-    case PendingAdvance::ToCompleted:
+    case ToCompleted:
         enter_completed(now, effects);
         break;
-    case PendingAdvance::None:
+    case None:
         break;
     }
 }
@@ -824,16 +884,16 @@ void TaskFsm::begin_picking(std::chrono::steady_clock::time_point now,
 
     const std::uint64_t attempt_id = next_attempt_id_++;
     active_action_ = ActiveAction{
-        ActionKind::PickAndPlace,
-        attempt_id,
-        false,
-        "",
-        now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
-        now + timeout_for_kind(config_, ActionKind::PickAndPlace),
+        .kind = ActionKind::PickAndPlace,
+        .attempt_id = attempt_id,
+        .accepted = false,
+        .goal_uuid = "",
+        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .stage_deadline = now + timeout_for_kind(config_, ActionKind::PickAndPlace),
     };
 
     emit_status(effects);
-    effects.push_back(SendPickAndPlaceGoalEffect{attempt_id, *active_order_});
+    effects.push_back(SendPickAndPlaceGoalEffect{.attempt_id = attempt_id, .order = *active_order_});
     log_info("PICKING 시작: order=" + active_order_->order_id + " color=" + active_order_->color +
                  " attempt=" + std::to_string(attempt_id),
              effects);
@@ -852,16 +912,16 @@ void TaskFsm::begin_transferring(std::chrono::steady_clock::time_point now,
 
     const std::uint64_t attempt_id = next_attempt_id_++;
     active_action_ = ActiveAction{
-        ActionKind::Transfer,
-        attempt_id,
-        false,
-        "",
-        now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
-        now + timeout_for_kind(config_, ActionKind::Transfer),
+        .kind = ActionKind::Transfer,
+        .attempt_id = attempt_id,
+        .accepted = false,
+        .goal_uuid = "",
+        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .stage_deadline = now + timeout_for_kind(config_, ActionKind::Transfer),
     };
 
     emit_status(effects);
-    effects.push_back(SendTransferGoalEffect{attempt_id, *active_order_});
+    effects.push_back(SendTransferGoalEffect{.attempt_id = attempt_id, .order = *active_order_});
     log_info("TRANSFERRING 시작: order=" + active_order_->order_id +
                  " attempt=" + std::to_string(attempt_id),
              effects);
@@ -894,16 +954,16 @@ void TaskFsm::begin_loading(std::chrono::steady_clock::time_point now,
 
     const std::uint64_t attempt_id = next_attempt_id_++;
     active_action_ = ActiveAction{
-        ActionKind::Load,
-        attempt_id,
-        false,
-        "",
-        now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
-        now + timeout_for_kind(config_, ActionKind::Load),
+        .kind = ActionKind::Load,
+        .attempt_id = attempt_id,
+        .accepted = false,
+        .goal_uuid = "",
+        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .stage_deadline = now + timeout_for_kind(config_, ActionKind::Load),
     };
 
     emit_status(effects);
-    effects.push_back(SendLoadGoalEffect{attempt_id, *active_order_});
+    effects.push_back(SendLoadGoalEffect{.attempt_id = attempt_id, .order = *active_order_});
     log_info("LOADING 시작: order=" + active_order_->order_id +
                  " attempt=" + std::to_string(attempt_id),
              effects);
@@ -925,18 +985,20 @@ void TaskFsm::begin_delivering(std::chrono::steady_clock::time_point now,
 
     const std::uint64_t attempt_id = next_attempt_id_++;
     active_action_ = ActiveAction{
-        ActionKind::NavigateDeliver,
-        attempt_id,
-        false,
-        "",
-        now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
-        now + timeout_for_kind(config_, ActionKind::NavigateDeliver),
+        .kind = ActionKind::NavigateDeliver,
+        .attempt_id = attempt_id,
+        .accepted = false,
+        .goal_uuid = "",
+        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .stage_deadline = now + timeout_for_kind(config_, ActionKind::NavigateDeliver),
     };
 
     emit_status(effects);
-    effects.push_back(SendNavigateGoalEffect{ActionKind::NavigateDeliver, attempt_id,
-                                             *active_order_, active_order_->kiosk_id,
-                                             dest_it->second});
+    effects.push_back(SendNavigateGoalEffect{.kind = ActionKind::NavigateDeliver,
+                                             .attempt_id = attempt_id,
+                                             .order = *active_order_,
+                                             .destination_id = active_order_->kiosk_id,
+                                             .pose = dest_it->second});
     log_info("DELIVERING 시작: order=" + active_order_->order_id +
                  " dest=" + active_order_->kiosk_id,
              effects);
@@ -962,18 +1024,20 @@ void TaskFsm::begin_returning(std::chrono::steady_clock::time_point now,
 
     const std::uint64_t attempt_id = next_attempt_id_++;
     active_action_ = ActiveAction{
-        ActionKind::NavigateReturn,
-        attempt_id,
-        false,
-        "",
-        now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
-        now + timeout_for_kind(config_, ActionKind::NavigateReturn),
+        .kind = ActionKind::NavigateReturn,
+        .attempt_id = attempt_id,
+        .accepted = false,
+        .goal_uuid = "",
+        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .stage_deadline = now + timeout_for_kind(config_, ActionKind::NavigateReturn),
     };
 
     emit_status(effects);
-    effects.push_back(SendNavigateGoalEffect{ActionKind::NavigateReturn, attempt_id,
-                                             *active_order_, std::string(kLoadingStationId),
-                                             dest_it->second});
+    effects.push_back(SendNavigateGoalEffect{.kind = ActionKind::NavigateReturn,
+                                             .attempt_id = attempt_id,
+                                             .order = *active_order_,
+                                             .destination_id = std::string(kLoadingStationId),
+                                             .pose = dest_it->second});
     log_info("RETURNING 시작: order=" + active_order_->order_id, effects);
 }
 
@@ -994,8 +1058,10 @@ void TaskFsm::enter_error(std::string_view error_code, const std::string &messag
                           bool cancel_active, std::chrono::steady_clock::time_point now,
                           std::vector<FsmEffect> &effects) {
     if (cancel_active && active_action_) {
-        effects.push_back(CancelActiveGoalEffect{active_action_->kind, active_action_->attempt_id,
-                                                 active_action_->goal_uuid, message});
+        effects.push_back(CancelActiveGoalEffect{.kind = active_action_->kind,
+                                                 .attempt_id = active_action_->attempt_id,
+                                                 .goal_uuid = active_action_->goal_uuid,
+                                                 .reason = message});
     }
     active_action_.reset();
     pending_advance_ = PendingAdvance::None;
@@ -1037,16 +1103,16 @@ void TaskFsm::reset_to_idle(std::chrono::steady_clock::time_point now,
 
 void TaskFsm::emit_status(std::vector<FsmEffect> &effects) const {
     const TaskStatusSnapshot snap = snapshot();
-    effects.push_back(SendWsStatusEffect{snap});
-    effects.push_back(PublishRosStatusEffect{snap});
+    effects.push_back(SendWsStatusEffect{.snapshot = snap});
+    effects.push_back(PublishRosStatusEffect{.snapshot = snap});
 }
 
 void TaskFsm::log_info(const std::string &msg, std::vector<FsmEffect> &effects) const {
-    effects.push_back(LogEventEffect{false, msg});
+    effects.push_back(LogEventEffect{.is_error = false, .message = msg});
 }
 
 void TaskFsm::log_error(const std::string &msg, std::vector<FsmEffect> &effects) const {
-    effects.push_back(LogEventEffect{true, msg});
+    effects.push_back(LogEventEffect{.is_error = true, .message = msg});
 }
 
 std::int64_t TaskFsm::elapsed_ms(std::chrono::steady_clock::time_point now) const {

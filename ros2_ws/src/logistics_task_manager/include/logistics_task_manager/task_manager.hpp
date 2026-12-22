@@ -3,6 +3,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 
 #include <logistics_interfaces/action/load.hpp>
@@ -43,13 +44,13 @@ class TaskManagerNode : public rclcpp::Node {
         std::string text;
     };
 
-    TaskManagerConfig load_config();
-    bool are_action_servers_ready() const;
+    [[nodiscard]] TaskManagerConfig load_config();
+    [[nodiscard]] bool are_action_servers_ready() const;
     void on_tick();
     void on_vision_msg(const VisionStatusMsg::SharedPtr msg);
 
     void enqueue_ws_event(WsEvent::Kind kind, std::string text);
-    void apply_effects(const std::vector<FsmEffect> &effects);
+    void apply_effects(std::span<const FsmEffect> effects);
     void send_pick_goal(const SendPickAndPlaceGoalEffect &effect);
     void send_transfer_goal(const SendTransferGoalEffect &effect);
     void send_load_goal(const SendLoadGoalEffect &effect);

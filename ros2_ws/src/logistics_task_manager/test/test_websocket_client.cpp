@@ -2,6 +2,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,6 +23,7 @@ namespace asio = boost::asio;
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;
 using tcp = asio::ip::tcp;
+using namespace std::chrono_literals;
 
 class LocalWsEchoServer {
   public:
@@ -34,18 +36,19 @@ class LocalWsEchoServer {
         acceptor_.listen();
         port_ = acceptor_.local_endpoint().port();
         do_accept();
-        thread_ = std::thread([this] { ioc_.run(); });
+        thread_ = std::jthread([this](const std::stop_token &) { ioc_.run(); });
     }
 
     ~LocalWsEchoServer() { stop(); }
 
-    std::uint16_t port() const noexcept { return port_; }
+    [[nodiscard]] std::uint16_t port() const noexcept { return port_; }
 
     void stop() {
         bool expected = false;
         if (!stopped_.compare_exchange_strong(expected, true)) {
             return;
         }
+        thread_.request_stop();
         asio::post(ioc_, [this] {
             beast::error_code ec;
             acceptor_.close(ec);
@@ -109,7 +112,7 @@ class LocalWsEchoServer {
     std::uint16_t port_ = 0;
     std::atomic<bool> stopped_{false};
     std::shared_ptr<websocket::stream<tcp::socket>> active_ws_;
-    std::thread thread_;
+    std::jthread thread_;
 };
 
 TEST(WebSocketClientTest, ParsesUrlsCorrectly) {
@@ -133,16 +136,21 @@ TEST(WebSocketClientTest, ConnectsSendsReceivesAndReconnects) {
     int connect_count = 0;
     std::vector<std::string> received;
 
-    WebSocketCallbacks cb;
-    cb.on_connected = [&] {
-        std::lock_guard<std::mutex> lock(mu);
-        connect_count += 1;
-        cv.notify_all();
-    };
-    cb.on_message = [&](const std::string &payload) {
-        std::lock_guard<std::mutex> lock(mu);
-        received.push_back(payload);
-        cv.notify_all();
+    WebSocketCallbacks cb{
+        .on_connected =
+            [&] {
+                std::lock_guard<std::mutex> lock(mu);
+                connect_count += 1;
+                cv.notify_all();
+            },
+        .on_disconnected = {},
+        .on_message =
+            [&](const std::string &payload) {
+                std::lock_guard<std::mutex> lock(mu);
+                received.push_back(payload);
+                cv.notify_all();
+            },
+        .on_error = {},
     };
 
     WebSocketClient client(url, 80, cb);
@@ -150,33 +158,31 @@ TEST(WebSocketClientTest, ConnectsSendsReceivesAndReconnects) {
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(3), [&] { return connect_count >= 1; }));
+        ASSERT_TRUE(cv.wait_for(lock, 3s, [&] { return connect_count >= 1; }));
     }
 
     client.send(R"({"v":1,"type":"task.status","state":"IDLE"})");
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(
-            cv.wait_for(lock, std::chrono::seconds(3), [&] { return received.size() >= 1; }));
+        ASSERT_TRUE(cv.wait_for(lock, 3s, [&] { return !received.empty(); }));
         EXPECT_NE(received[0].find("IDLE"), std::string::npos);
     }
 
     // Stop server and restart on same port -> client must reconnect automatically.
     server->stop();
     server.reset();
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::this_thread::sleep_for(50ms);
     server = std::make_unique<LocalWsEchoServer>(port);
 
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(4), [&] { return connect_count >= 2; }));
+        ASSERT_TRUE(cv.wait_for(lock, 4s, [&] { return connect_count >= 2; }));
     }
 
     client.send(R"({"v":1,"type":"task.status","state":"PICKING"})");
     {
         std::unique_lock<std::mutex> lock(mu);
-        ASSERT_TRUE(
-            cv.wait_for(lock, std::chrono::seconds(3), [&] { return received.size() >= 2; }));
+        ASSERT_TRUE(cv.wait_for(lock, 3s, [&] { return received.size() >= 2; }));
         EXPECT_NE(received[1].find("PICKING"), std::string::npos);
     }
 

@@ -13,6 +13,10 @@
 
 namespace rlp::task_manager {
 
+template <class... Ts> struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+
 struct SendWsStatusEffect {
     TaskStatusSnapshot snapshot;
 };
@@ -77,51 +81,51 @@ class TaskFsm {
     explicit TaskFsm(TaskManagerConfig config);
 
     void set_servers_ready(bool ready) noexcept { servers_ready_ = ready; }
-    bool servers_ready() const noexcept { return servers_ready_; }
-    bool ws_connected() const noexcept { return ws_connected_; }
-    bool ws_synced() const noexcept { return ws_synced_; }
-    bool shutting_down() const noexcept { return shutting_down_; }
-    TaskState state() const noexcept { return state_; }
-    std::uint32_t seq() const noexcept { return seq_; }
-    const std::optional<Order> &active_order() const noexcept { return active_order_; }
-    TaskStatusSnapshot snapshot() const;
+    [[nodiscard]] bool servers_ready() const noexcept { return servers_ready_; }
+    [[nodiscard]] bool ws_connected() const noexcept { return ws_connected_; }
+    [[nodiscard]] bool ws_synced() const noexcept { return ws_synced_; }
+    [[nodiscard]] bool shutting_down() const noexcept { return shutting_down_; }
+    [[nodiscard]] TaskState state() const noexcept { return state_; }
+    [[nodiscard]] std::uint32_t seq() const noexcept { return seq_; }
+    [[nodiscard]] const std::optional<Order> &active_order() const noexcept {
+        return active_order_;
+    }
+    [[nodiscard]] TaskStatusSnapshot snapshot() const;
 
-    std::vector<FsmEffect> on_ws_connected(std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_ws_disconnected(std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_server_message(const ParsedServerMessage &msg,
-                                             std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_vision_sample(const VisionSample &sample,
-                                            std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_action_accepted(ActionKind kind, std::uint64_t attempt_id,
-                                              const std::string &goal_uuid,
-                                              std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_action_rejected(ActionKind kind, std::uint64_t attempt_id,
-                                              const std::string &reason,
-                                              std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_pick_result(std::uint64_t attempt_id, const std::string &goal_uuid,
-                                          ActionTerminalStatus status,
-                                          const std::string &error_code, const std::string &message,
-                                          bool block_placed, bool arm_clear,
-                                          std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_transfer_result(std::uint64_t attempt_id,
-                                              const std::string &goal_uuid,
-                                              ActionTerminalStatus status,
-                                              const std::string &error_code,
-                                              const std::string &message, bool conveyor_stopped,
-                                              bool block_in_pick_zone,
-                                              std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_load_result(std::uint64_t attempt_id, const std::string &goal_uuid,
-                                          ActionTerminalStatus status,
-                                          const std::string &error_code, const std::string &message,
-                                          bool block_loaded, bool arm_clear,
-                                          std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_navigate_result(ActionKind kind, std::uint64_t attempt_id,
-                                              const std::string &goal_uuid,
-                                              ActionTerminalStatus status,
-                                              const std::string &message,
-                                              std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_tick(std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> on_shutdown(std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect> on_ws_connected(std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_ws_disconnected(std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_server_message(const ParsedServerMessage &msg, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_vision_sample(const VisionSample &sample, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_action_accepted(ActionKind kind, std::uint64_t attempt_id, const std::string &goal_uuid,
+                       std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_action_rejected(ActionKind kind, std::uint64_t attempt_id, const std::string &reason,
+                       std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_pick_result(std::uint64_t attempt_id, const std::string &goal_uuid,
+                   ActionTerminalStatus status, const std::string &error_code,
+                   const std::string &message, bool block_placed, bool arm_clear,
+                   std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_transfer_result(std::uint64_t attempt_id, const std::string &goal_uuid,
+                       ActionTerminalStatus status, const std::string &error_code,
+                       const std::string &message, bool conveyor_stopped, bool block_in_pick_zone,
+                       std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_load_result(std::uint64_t attempt_id, const std::string &goal_uuid,
+                   ActionTerminalStatus status, const std::string &error_code,
+                   const std::string &message, bool block_loaded, bool arm_clear,
+                   std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    on_navigate_result(ActionKind kind, std::uint64_t attempt_id, const std::string &goal_uuid,
+                       ActionTerminalStatus status, const std::string &message,
+                       std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect> on_tick(std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect> on_shutdown(std::chrono::steady_clock::time_point now);
 
   private:
     enum class PendingAdvance : std::uint8_t {
@@ -143,19 +147,20 @@ class TaskFsm {
         std::chrono::steady_clock::time_point stage_deadline{};
     };
 
-    std::vector<FsmEffect> handle_task_start(const ParsedServerMessage &msg,
-                                             std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> handle_task_received(const ParsedServerMessage &msg,
-                                                std::chrono::steady_clock::time_point now);
-    std::vector<FsmEffect> handle_task_release(const ParsedServerMessage &msg,
-                                               std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    handle_task_start(const ParsedServerMessage &msg, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    handle_task_received(const ParsedServerMessage &msg, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::vector<FsmEffect>
+    handle_task_release(const ParsedServerMessage &msg, std::chrono::steady_clock::time_point now);
 
-    bool matches_active_result(ActionKind expected_kind, std::uint64_t attempt_id,
-                               const std::string &goal_uuid, std::vector<FsmEffect> &effects) const;
-    bool is_vision_fresh_and_ordered(const VisionSample &sample,
-                                     std::chrono::steady_clock::time_point now,
-                                     std::string &reason) const;
-    bool is_dock_ready(const VisionSample &sample) const;
+    [[nodiscard]] bool matches_active_result(ActionKind expected_kind, std::uint64_t attempt_id,
+                                             const std::string &goal_uuid,
+                                             std::vector<FsmEffect> &effects) const;
+    [[nodiscard]] bool is_vision_fresh_and_ordered(const VisionSample &sample,
+                                                   std::chrono::steady_clock::time_point now,
+                                                   std::string &reason) const;
+    [[nodiscard]] bool is_dock_ready(const VisionSample &sample) const;
     void evaluate_wait_dock(std::chrono::steady_clock::time_point now,
                             std::vector<FsmEffect> &effects);
     void evaluate_loading_vision(std::chrono::steady_clock::time_point now,
@@ -184,8 +189,9 @@ class TaskFsm {
     void emit_status(std::vector<FsmEffect> &effects) const;
     void log_info(const std::string &msg, std::vector<FsmEffect> &effects) const;
     void log_error(const std::string &msg, std::vector<FsmEffect> &effects) const;
-    std::int64_t elapsed_ms(std::chrono::steady_clock::time_point now) const;
-    bool validate_start_preconditions(const std::string &kiosk_id, std::string &reason) const;
+    [[nodiscard]] std::int64_t elapsed_ms(std::chrono::steady_clock::time_point now) const;
+    [[nodiscard]] bool validate_start_preconditions(const std::string &kiosk_id,
+                                                    std::string &reason) const;
 
     TaskManagerConfig config_;
     bool servers_ready_ = false;

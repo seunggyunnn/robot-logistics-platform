@@ -1,8 +1,13 @@
 #include "logistics_task_manager/websocket_client.hpp"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <memory>
+#include <ranges>
+#include <stop_token>
+#include <thread>
 #include <utility>
 
 #include <boost/asio/connect.hpp>
@@ -20,36 +25,37 @@ namespace asio = boost::asio;
 namespace beast = boost::beast;
 namespace websocket = beast::websocket;
 using tcp = asio::ip::tcp;
+using namespace std::chrono_literals;
 
-WsEndpoint parse_ws_url(const std::string &url) {
+WsEndpoint parse_ws_url(std::string_view url) {
     WsEndpoint result;
     constexpr std::string_view kPrefix = "ws://";
-    if (url.rfind(kPrefix, 0) != 0) {
+    if (!url.starts_with(kPrefix)) {
         result.error = "ws:// 스킴만 지원합니다.";
         return result;
     }
 
-    const std::string rest = url.substr(kPrefix.size());
+    const std::string_view rest = url.substr(kPrefix.size());
     if (rest.empty()) {
         result.error = "호스트가 비어 있습니다.";
         return result;
     }
 
     const std::size_t slash_pos = rest.find('/');
-    const std::string authority =
-        slash_pos == std::string::npos ? rest : rest.substr(0, slash_pos);
-    result.target = slash_pos == std::string::npos ? "/" : rest.substr(slash_pos);
+    const std::string_view authority =
+        slash_pos == std::string_view::npos ? rest : rest.substr(0, slash_pos);
+    result.target = slash_pos == std::string_view::npos ? "/" : std::string(rest.substr(slash_pos));
     if (authority.empty()) {
         result.error = "호스트가 비어 있습니다.";
         return result;
     }
 
     const std::size_t colon_pos = authority.rfind(':');
-    if (colon_pos != std::string::npos) {
-        result.host = authority.substr(0, colon_pos);
-        result.port = authority.substr(colon_pos + 1);
+    if (colon_pos != std::string_view::npos) {
+        result.host = std::string(authority.substr(0, colon_pos));
+        result.port = std::string(authority.substr(colon_pos + 1));
     } else {
-        result.host = authority;
+        result.host = std::string(authority);
         result.port = "80";
     }
 
@@ -57,11 +63,9 @@ WsEndpoint parse_ws_url(const std::string &url) {
         result.error = "호스트 또는 포트가 올바르지 않습니다.";
         return result;
     }
-    for (const char ch : result.port) {
-        if (ch < '0' || ch > '9') {
-            result.error = "포트 번호가 숫자가 아닙니다.";
-            return result;
-        }
+    if (!std::ranges::all_of(result.port, [](const char ch) noexcept { return ch >= '0' && ch <= '9'; })) {
+        result.error = "포트 번호가 숫자가 아닙니다.";
+        return result;
     }
 
     result.valid = true;
@@ -77,7 +81,10 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
     void begin() {
         started_.store(true);
         asio::post(ioc_, [self = shared_from_this()] { self->do_resolve(); });
-        io_thread_ = std::thread([this] { ioc_.run(); });
+        io_thread_ = std::jthread([this](const std::stop_token &token) {
+            stop_token_ = token;
+            ioc_.run();
+        });
     }
 
     void shutdown() {
@@ -91,6 +98,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
         if (!started_.load()) {
             return;
         }
+        io_thread_.request_stop();
         asio::post(ioc_, [self = shared_from_this()] {
             self->reconnect_timer_.cancel();
             self->resolver_.cancel();
@@ -105,7 +113,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
                                         self->shutdown_timer_.cancel();
                                         self->ioc_.stop();
                                     });
-                    self->shutdown_timer_.expires_after(std::chrono::milliseconds(200));
+                    self->shutdown_timer_.expires_after(200ms);
                     self->shutdown_timer_.async_wait([self](beast::error_code) {
                         self->ioc_.stop();
                     });
@@ -125,11 +133,11 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
     }
 
     void enqueue_send(std::string payload) {
-        if (stopped_.load()) {
+        if (should_stop()) {
             return;
         }
         asio::post(ioc_, [self = shared_from_this(), msg = std::move(payload)]() mutable {
-            if (self->stopped_.load() || !self->connected_.load() || !self->ws_) {
+            if (self->should_stop() || !self->connected_.load() || !self->ws_) {
                 return;
             }
             self->write_queue_.push_back(std::move(msg));
@@ -139,11 +147,15 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
         });
     }
 
-    bool connected() const noexcept { return connected_.load(); }
+    [[nodiscard]] bool connected() const noexcept { return connected_.load(); }
 
   private:
+    [[nodiscard]] bool should_stop() const noexcept {
+        return stopped_.load() || stop_token_.stop_requested();
+    }
+
     void do_resolve() {
-        if (stopped_.load()) {
+        if (should_stop()) {
             return;
         }
         resolver_.async_resolve(endpoint_.host, endpoint_.port,
@@ -154,7 +166,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
     }
 
     void on_resolve(beast::error_code ec, const tcp::resolver::results_type &results) {
-        if (stopped_.load()) {
+        if (should_stop()) {
             return;
         }
         if (ec) {
@@ -165,17 +177,18 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
 
         ws_ = std::make_shared<websocket::stream<beast::tcp_stream>>(ioc_);
         ws_->read_message_max(kMaxWsFrameBytes);
-        beast::get_lowest_layer(*ws_).expires_after(std::chrono::seconds(5));
+        beast::get_lowest_layer(*ws_).expires_after(5s);
         beast::get_lowest_layer(*ws_).async_connect(
-            results, [self = shared_from_this(), ws = ws_](
-                         beast::error_code connect_ec, const tcp::resolver::results_type::endpoint_type &) {
+            results,
+            [self = shared_from_this(), ws = ws_](
+                beast::error_code connect_ec, const tcp::resolver::results_type::endpoint_type &) {
                 self->on_connect(connect_ec, ws);
             });
     }
 
     void on_connect(beast::error_code ec,
                     const std::shared_ptr<websocket::stream<beast::tcp_stream>> &ws) {
-        if (stopped_.load() || ws != ws_) {
+        if (should_stop() || ws != ws_) {
             return;
         }
         if (ec) {
@@ -195,7 +208,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
 
     void on_handshake(beast::error_code ec,
                       const std::shared_ptr<websocket::stream<beast::tcp_stream>> &ws) {
-        if (stopped_.load() || ws != ws_) {
+        if (should_stop() || ws != ws_) {
             return;
         }
         if (ec) {
@@ -214,7 +227,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
     }
 
     void do_read(const std::shared_ptr<websocket::stream<beast::tcp_stream>> &ws) {
-        if (stopped_.load() || ws != ws_) {
+        if (should_stop() || ws != ws_) {
             return;
         }
         ws->async_read(read_buffer_, [self = shared_from_this(), ws](beast::error_code ec,
@@ -235,14 +248,14 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
 
         const std::string payload = beast::buffers_to_string(read_buffer_.data());
         read_buffer_.consume(read_buffer_.size());
-        if (!stopped_.load() && callbacks_.on_message) {
+        if (!should_stop() && callbacks_.on_message) {
             callbacks_.on_message(payload);
         }
         do_read(ws);
     }
 
     void do_write() {
-        if (stopped_.load() || !connected_.load() || !ws_ || write_queue_.empty()) {
+        if (should_stop() || !connected_.load() || !ws_ || write_queue_.empty()) {
             writing_ = false;
             return;
         }
@@ -267,7 +280,7 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
         if (!write_queue_.empty()) {
             write_queue_.pop_front();
         }
-        if (!write_queue_.empty() && !stopped_.load() && connected_.load()) {
+        if (!write_queue_.empty() && !should_stop() && connected_.load()) {
             do_write();
         } else {
             writing_ = false;
@@ -279,29 +292,29 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
         writing_ = false;
         write_queue_.clear();
         ws_.reset();
-        if (!stopped_.load() && was_connected && callbacks_.on_disconnected) {
+        if (!should_stop() && was_connected && callbacks_.on_disconnected) {
             callbacks_.on_disconnected(reason);
         }
-        if (!stopped_.load()) {
+        if (!should_stop()) {
             schedule_reconnect();
         }
     }
 
     void schedule_reconnect() {
-        if (stopped_.load()) {
+        if (should_stop()) {
             return;
         }
         ws_.reset();
         reconnect_timer_.expires_after(std::chrono::milliseconds(reconnect_ms_));
         reconnect_timer_.async_wait([self = shared_from_this()](beast::error_code ec) {
-            if (!ec && !self->stopped_.load()) {
+            if (!ec && !self->should_stop()) {
                 self->do_resolve();
             }
         });
     }
 
     void notify_error(const std::string &err) const {
-        if (!stopped_.load() && callbacks_.on_error) {
+        if (!should_stop() && callbacks_.on_error) {
             callbacks_.on_error(err);
         }
     }
@@ -320,7 +333,8 @@ struct WebSocketClient::Impl : public std::enable_shared_from_this<Impl> {
     std::atomic<bool> started_{false};
     std::atomic<bool> stopped_{false};
     std::atomic<bool> connected_{false};
-    std::thread io_thread_;
+    std::stop_token stop_token_;
+    std::jthread io_thread_;
 };
 
 WebSocketClient::WebSocketClient(std::string url, std::int64_t reconnect_interval_ms,
@@ -346,9 +360,7 @@ bool WebSocketClient::start() {
     return true;
 }
 
-bool WebSocketClient::is_connected() const noexcept {
-    return impl_ && impl_->connected();
-}
+bool WebSocketClient::is_connected() const noexcept { return impl_ && impl_->connected(); }
 
 void WebSocketClient::stop() {
     if (impl_) {

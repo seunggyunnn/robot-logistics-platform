@@ -1,12 +1,10 @@
 #pragma once
 
-#include <atomic>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
-#include <thread>
+#include <string_view>
 
 namespace rlp::task_manager {
 
@@ -18,7 +16,7 @@ struct WsEndpoint {
     std::string error;
 };
 
-WsEndpoint parse_ws_url(const std::string &url);
+[[nodiscard]] WsEndpoint parse_ws_url(std::string_view url);
 
 struct WebSocketCallbacks {
     std::function<void()> on_connected;
@@ -28,7 +26,7 @@ struct WebSocketCallbacks {
 };
 
 /**
- * Asynchronous Boost.Beast WebSocket client with automatic reconnection and RAII shutdown.
+ * Asynchronous Boost.Beast WebSocket client with automatic reconnection and jthread RAII shutdown.
  */
 class WebSocketClient {
   public:
@@ -39,10 +37,10 @@ class WebSocketClient {
     WebSocketClient(const WebSocketClient &) = delete;
     WebSocketClient &operator=(const WebSocketClient &) = delete;
 
-    bool start();
+    [[nodiscard]] bool start();
     void stop();
     void send(std::string payload);
-    bool is_connected() const noexcept;
+    [[nodiscard]] bool is_connected() const noexcept;
 
   private:
     struct Impl;

@@ -7,6 +7,8 @@
 #include "logistics_task_manager/task_manager.hpp"
 
 namespace {
+using namespace std::chrono_literals;
+
 volatile std::sig_atomic_t g_shutdown_requested = 0;
 
 void handle_signal(int) { g_shutdown_requested = 1; }
@@ -24,7 +26,7 @@ int main(int argc, char **argv) {
     executor.add_node(node);
 
     while (rclcpp::ok() && g_shutdown_requested == 0) {
-        executor.spin_once(std::chrono::milliseconds(20));
+        executor.spin_once(20ms);
     }
 
     node->shutdown();

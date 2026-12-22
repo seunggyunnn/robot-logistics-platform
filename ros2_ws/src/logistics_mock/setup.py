@@ -20,4 +20,9 @@ setup(
     maintainer_email="maintainer@example.invalid",
     description="실물 없는 테스트용 장비 응답",
     license="TODO",
+    entry_points={
+        "console_scripts": [
+            "mock_equipment = logistics_mock.node:main",
+        ],
+    },
 )

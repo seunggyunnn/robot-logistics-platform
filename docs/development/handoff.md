@@ -101,3 +101,10 @@
   - **라즈베리파이 배포 완료 (모의 연동)**: `apps/server/src/mock-task-manager.js`를 라즈베리파이 `apps/server/src/`에 배포(`scp`, `sha256sum` 일치, Node.js `v24.24.0` `--help` 정상)하고 실행 중인 주문 서버(`127.0.0.1:8080/ws/task`)에 연결해 `IDLE` 동기화 및 대기 주문 `O-0001` `PICKING` 시작 로그를 확인했다.
   - **미검증 범위**: 키오스크 터치 수령 확인부터 복귀·완료까지 전 과정 실기 확인, 실물 장비 및 ROS 2 동작.
   - **다음 행동**: `feat/mock-task-manager`를 `main`에 병합·원격 반영한 뒤 `logistics_task_manager` 또는 `logistics_mock` 구현으로 넘어간다.
+
+## 2026-12-22 · MVP 기준서 v1.0
+
+- 로컬 main 기준 `591453a`에서 분기한 `docs/mvp-requirements` 문서 작업이다. 원격 동기화와 배포는 수행하지 않았다.
+- [요구사항 기준서](../architecture/mvp.md)에 10개 모듈의 ID, 우선순위, 완료 조건, 선행 관계와 검증 방법을 정리했다. README와 AGENTS, GEMINI에서 참조한다.
+- ID와 선행 관계, 문서 링크와 패치 적용 가능 여부를 점검했다. 구현 코드와 통신 규격은 변경하지 않았다. 실물 검증은 진행하지 않았다.
+- SIM-001 모의 연동과 TM-001~008 실물 제어용 C++ 노드를 구분한다. ARM-001 정책 방식은 담당자 협의가 필요하다. SYS-008 실물 수집 경로와 KSK-008 표시를 함께 점검한다.

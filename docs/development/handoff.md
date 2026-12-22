@@ -90,3 +90,11 @@
 - 실행한 검사와 관찰 결과, 모의·실물 구분
 - 미검증 범위, 미결 사항과 다음 행동
 - 선행 MR 또는 다른 담당자에게 필요한 사항
+
+## 2026-12-22 · 모의 Task Manager 스크립트 추가
+
+- **브랜치·기준**: `main`(`36ae738`, 기존 `feat/interfaces`, `feat/kiosk`, `feat/server` 병합 완료 상태)에서 `feat/mock-task-manager` 분기.
+- **변경 파일**: `apps/server/src/mock-task-manager.js`, `apps/server/package.json`, `apps/server/README.md`, `apps/server/test/mock-task-manager.test.js`, `docs/development/handoff.md`.
+- **결정 사항**: 외부 의존성 없이 Node.js 22+ 내장 `globalThis.WebSocket` 기반으로 `/ws/task` v1 상태 전이(`IDLE` → `PICKING`~`WAIT_RECEIPT` → 수령 후 `RETURNING` → `COMPLETED` → `task.release` → `IDLE`) 및 선택적 `KIOSK_DEVICE_FILE` 원자적 갱신을 모의하도록 구현했다.
+- **검증 결과 (모의/단위)**: `cd apps/server && npm test` 12/12 통과(기존 8 + 신규 4: CLI 옵션, FIFO 2건 완주, `deviceFile` 갱신, 재연결 상태 동기화), `cd apps/kiosk && npm test` 13/13 통과, `node apps/server/src/mock-task-manager.js --help` 및 `git diff --check` 통과.
+- **미검증 범위 및 다음 행동**: 라즈베리파이 배포 및 키오스크↔주문 서버↔모의 Task Manager 실기 연동 시험은 미실행 상태다. 사용자에게 라즈베리파이 SSH 접속 정보와 대상 경로를 확인한 뒤 스크립트를 배포한다. 원격 푸시·MR은 별도 요청 시 진행한다.

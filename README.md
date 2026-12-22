@@ -2,7 +2,7 @@
 
 7인치 키오스크에서 주문한 색상 블록을 SO-ARM101, 컨베이어, Dobot Magician이 차례로 옮긴다. TurtleBot3 Waffle은 주문 지점까지 배송하고 수령 확인 후 적재 위치로 돌아간다.
 
-**현재 단계는 [통신 규격 v1 검토](docs/interfaces/README.md)다.** ROS 2 타입과 WebSocket 예시를 먼저 확인한다. 실제 제어 노드, 앱 실행, RoboDK 장면은 후속 단계에서 추가한다. C++ 실행 파일은 빌드 확인 문구를 출력하고 종료한다.
+[MVP 요구사항 기준서](docs/architecture/mvp.md)에서 ID와 완료 조건을 확인한다. [통신 규격 v1](docs/interfaces/README.md)과 [인수인계 기록](docs/development/handoff.md)에서 연동 방식과 검증 현황을 확인한다.
 
 ## 처음 시작할 때
 

@@ -90,3 +90,14 @@
 - 실행한 검사와 관찰 결과, 모의·실물 구분
 - 미검증 범위, 미결 사항과 다음 행동
 - 선행 MR 또는 다른 담당자에게 필요한 사항
+
+## 2026-12-22 · 모의 Task Manager 스크립트 추가
+
+- **브랜치·기준**: `main`(`36ae738`, 기존 `feat/interfaces`, `feat/kiosk`, `feat/server` 병합 완료 상태)에서 `feat/mock-task-manager` 분기.
+- **변경 파일**: `apps/server/src/mock-task-manager.js`, `apps/server/package.json`, `apps/server/README.md`, `apps/server/test/mock-task-manager.test.js`, `docs/development/handoff.md`.
+- **결정 사항**: 외부 의존성 없이 Node.js 22+ 내장 `globalThis.WebSocket` 기반으로 `/ws/task` v1 상태 전이(`IDLE` → `PICKING`~`WAIT_RECEIPT` → 수령 후 `RETURNING` → `COMPLETED` → `task.release` → `IDLE`) 및 선택적 `KIOSK_DEVICE_FILE` 원자적 갱신을 모의하도록 구현했다.
+- **검증 결과 (모의/단위)**: `cd apps/server && npm test` 12/12 통과(기존 8 + 신규 4: CLI 옵션, FIFO 2건 완주, `deviceFile` 갱신, 재연결 상태 동기화), `cd apps/kiosk && npm test` 13/13 통과, `node apps/server/src/mock-task-manager.js --help` 및 `git diff --check` 통과.
+- **미검증 범위 및 다음 행동**:
+  - **라즈베리파이 배포 완료 (모의 연동)**: `apps/server/src/mock-task-manager.js`를 라즈베리파이 `apps/server/src/`에 배포(`scp`, `sha256sum` 일치, Node.js `v24.24.0` `--help` 정상)하고 실행 중인 주문 서버(`127.0.0.1:8080/ws/task`)에 연결해 `IDLE` 동기화 및 대기 주문 `O-0001` `PICKING` 시작 로그를 확인했다.
+  - **미검증 범위**: 키오스크 터치 수령 확인부터 복귀·완료까지 전 과정 실기 확인, 실물 장비 및 ROS 2 동작.
+  - **다음 행동**: `feat/mock-task-manager`를 `main`에 병합·원격 반영한 뒤 `logistics_task_manager` 또는 `logistics_mock` 구현으로 넘어간다.

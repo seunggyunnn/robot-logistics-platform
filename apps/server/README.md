@@ -34,3 +34,25 @@ npm start
 - 키오스크 채널: `ws://127.0.0.1:8080/ws/kiosk` (`order.create`, `order.received`, `order.get` 수신)
 - Task Manager 채널: `ws://127.0.0.1:8080/ws/task` (단일 활성 연결, `task.status`, `error` 수신)
 - `PICKING` 성공 후 `TRANSFERRING`(`seq >= 2`) 전이 시 예약 재고를 1회만 실차감하며, `ERROR` 시 예약을 임의로 해제하거나 다음 주문을 자동 시작하지 않는다.
+
+## 모의 Task Manager (키오스크-서버 연동 검증용)
+
+실물 장비나 ROS 2 Task Manager 없이 주문부터 수령 확인, 복귀 완료, 다음 FIFO 주문 진행까지 검증하려면 모의 스크립트를 함께 실행한다.
+
+```bash
+cd apps/server
+npm run mock-task-manager
+```
+
+외부 패키지 의존성 없이 Node.js 22+ 내장 WebSocket으로 동작하므로 라즈베리파이 등에 `src/mock-task-manager.js`만 복사해 단독 실행할 수도 있다.
+
+```bash
+node mock-task-manager.js --url ws://127.0.0.1:8080/ws/task --delay 1800
+```
+
+| 환경 변수 / 인자 | 기본값 | 설명 |
+|---|---|---|
+| `TASK_WS_URL` / `--url` | `ws://127.0.0.1:8080/ws/task` | 서버 Task Manager WebSocket 주소 |
+| `STEP_DELAY_MS` / `--delay` | `1800` | 단계별 전이 간격(ms) |
+| `RECONNECT_MS` / `--reconnect` | `2000` | 연결 종료 시 재연결 간격(ms) |
+| `KIOSK_DEVICE_FILE` / `--device-file` | 비활성 | 지정 시 키오스크 장비 상태 JSON 파일을 1초마다 원자적으로 갱신 |

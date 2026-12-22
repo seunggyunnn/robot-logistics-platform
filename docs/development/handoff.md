@@ -1,0 +1,92 @@
+# 로봇 물류 시스템 개발 인수인계
+
+## 2026-12-22 · Codex에서 Antigravity 및 Gemini로 전환
+
+**다음 작업 전에는 먼저 기존 키오스크 변경을 보존한다.** 아래는 사용자 노트북의 확인 시점 기록이다. 새 세션은 [Git 작업 순서](git-workflow.md)에 따라 현황을 다시 확인한다. 다른 브랜치에서 보이는 파일은 다를 수 있다.
+
+### 확인한 Git 상태
+
+| 항목 | 확인 결과 |
+|---|---|
+| 원본 | `~/workspace/robot-logistics-platform` · [비공개 GitLab](https://lab.ssafy.com/ges020413/robot-logistics-platform) |
+| 로컬 main | `97b8e0c` 모노레포와 ROS 2 Humble 골격 |
+| 공통 지침 | `2792f44` · 로컬 docs/agent-guidelines와 저장된 origin/docs/agent-guidelines 참조가 일치 |
+| 현재 작업 | `feat/kiosk`의 HEAD는 `2792f44`. main보다 공통 지침 커밋 하나 앞서 있음 |
+| 미커밋 | apps/kiosk 아래 수정 7개와 신규 6개. 스테이징 없음. 키오스크 패치와 일치하므로 중복 적용 금지 |
+| 원격 | 로컬에 origin/main 참조가 보이지 않음. GitLab의 최신 상태, 기본 브랜치와 MR 병합 여부는 미확인 |
+
+**인수 순서**
+
+1. `git status -sb`, `git diff --cached --stat`, `git ls-files --others --exclude-standard`로 기존 변경을 대조한다. 이 기록을 별도 패치로 받은 경우 문서 변경과 키오스크 변경을 분리한다. 기존 작업이 있는 상태에서 main으로 전환하지 않는다.
+2. 기존 키오스크 작업을 이어받기로 한 경우 `cd apps/kiosk`에서 `npm test`를 실행한다. 루트로 돌아와 아래 13개 경로와 실제 차이를 검토한다. 이번 인수 시점에 한해 기존 기능을 먼저 독립 커밋으로 보존하고, 새 지침과 이 문서는 문서 커밋으로 분리한다. 이미 커밋한 변경은 반복하지 않는다.
+3. 원격 접근이 가능할 때 `git fetch origin` 후 main과 두 브랜치의 차이를 확인한다. 공통 지침이 아직 main에 없다면 지침 MR이 선행하도록 조율한다. 키오스크와 인터페이스는 별도 작업으로 관리한다. 푸시·MR·병합은 요청 범위에서만 진행한다.
+4. 인터페이스 v1은 검토안이다. 실제 반영 여부를 확인한 뒤 별도 `feat/interfaces`에서 검토한다. 현재 사용자 작업 폴더에는 `docs/interfaces/.gitkeep`만 있다. 선행 패치를 적용하기 전에는 `git apply --check`를 실행한다. 이 문서의 요약만으로 새 규격을 확정하지 않는다.
+
+키오스크 변경 목록은 아래와 같다. 모든 경로는 `apps/kiosk/` 기준이다.
+
+- 수정 7개 — `README.md`, `package.json`, `src/main.js`, `src/preload.js`, `src/renderer/app.js`, `src/renderer/index.html`, `src/renderer/style.css`
+- 신규 6개 — `assets/parcel.png`, `src/catalog.js`, `src/demo.js`, `src/session.js`, `src/transport.js`, `test/kiosk.test.js`
+
+### 목표와 일정
+
+2026-12-23 수요일까지 개발하고 12월 24일 목요일에 발표한다. 두 사람이 실제 장비를 쓸 수 있는 동안 한 건의 주문부터 수령과 복귀까지 연결하고 동작 영상, 보정값, 지도, 로그를 남기는 것이 우선이다. 반납 후 RoboDK로 전체 시뮬레이션과 읽기 전용 디지털 트윈을 보완한다. 라이선스는 사용 가능하나 모델 확보와 이동 로봇 구현은 확인이 필요하다.
+
+- 곽은상은 Electron 키오스크, Node.js 서버와 SQLite, C++20 Task Manager를 담당한다. 팀원은 Python SO-ARM101 노드를 담당하며 캘리브레이션과 데이터 수집을 진행 중이라고 공유했다. 나머지 장비의 실제 진척과 담당 확정 여부는 팀원과 재확인한다. AGENTS.md의 패키지 구분은 협업 기본안이다.
+- 물류 흐름은 주문 → SO-ARM101이 지정 물품 투입 → 컨베이어 이송 → 정차와 정렬 확인 → Dobot Magician 적재 및 이탈 → TurtleBot3 Waffle 배송 → 사용자 수령 확인 → 적재 지점 복귀다.
+- 키오스크는 주문과 표시만 맡는다. 서버는 주문 ID, 재고 예약과 차감, FIFO, 중복 요청 처리, 상태 저장을 담당한다. Task Manager가 장비별 ROS 2 Action과 Nav2를 한 주문씩 조율한다. 키오스크에서 장비를 직접 제어하지 않는다.
+
+### 단계별 산출물과 남은 범위
+
+| 단계 | 진행 내역 | 남은 일 |
+|---|---|---|
+| 1. 설계 | 실물 MVP 우선, 역할과 배포 구성 논의 | 장비별 담당, 네트워크와 실제 실행 환경 확인 |
+| 2. 저장소 | GitLab 모노레포, ROS 패키지 10개와 앱 2개 골격, 빌드·검사 스크립트 | GitLab main과 접근 권한 확인 |
+| 3. 공통 지침 | AGENTS.md와 GEMINI.md 추가. 이번 문서 작업에서 매 작업 Git 절차와 인수인계 규칙 보강 | 팀 브랜치 반영 확인 |
+| 4. 통신 | WebSocket, ROS Action·메시지, 상태 전이, 오류 코드, 정상 거래 예제와 검증용 패치 작성 | 규격 검토와 저장소 반영. 서버 및 장비 구현은 별개 |
+| 5. 키오스크 | 세로 UI 및 Electron 코드, 모의 데모, 재접속과 미결 주문 기록, 상태 화면 구현 | 기존 변경 커밋, 실기 터치·실서버·장비 연동 검증 |
+| 이후 | 앱 서버, Task Manager, 장비 노드, 주행, RoboDK는 확인한 원본에서 골격 수준 | 별도 요청 후 단계별 진행. 팀원 작업은 별도로 확인 |
+
+기존 노트북 산출물 폴더는 `~/Documents/Codex/2026-12-21/new-chat-3/outputs/`다. 이 경로는 Git에 포함되지 않는다. 다른 PC에서는 별도 전달이 필요하다.
+
+- `rlp-interfaces-v1.patch`와 `rlp-interfaces-v1.md`는 규격 검토용이다. 통신 문서 PDF 이름은 `rlp-communication-v1.pdf`다.
+- `rlp-kiosk.patch`, `rlp-kiosk.zip`, `rlp-kiosk-demo.html`은 키오스크 전달본이다. 이후 변경은 저장소의 최신 소스를 기준으로 한다.
+
+### 키오스크 확정 사항
+
+- 7인치 480×800 세로 화면. 회원가입 없이 물품 선택에서 시작한다. 공통 회색 소포 이미지, 세로 카드 목록, 선택 강조, 하단 확인 버튼과 상단 장비 상태 진입을 유지한다.
+- 물품 A·B·C는 각각 RED·GREEN·BLUE로 한 개씩 주문한다. 목록은 데이터 기반이다. 시안의 8개는 확장 예시다. 창고 → 현재 키오스크만 활성화한다. 다른 키오스크로 보내기와 출발지·도착지 선택은 후속 범위다.
+- 주문 생성과 수령 명령을 자동 재전송하지 않는다. 도착한 본인 주문의 WAIT_RECEIPT에서만 수령을 허용한다. 재접속 시 주문 번호가 있으면 조회한다. 결과가 불명확하면 새 주문을 막고 담당자가 서버와 장비를 대조한다.
+- SO-ARM101, 컨베이어, Dobot Magician, TurtleBot3의 연결과 작업 상태를 구분한다. v1에는 장비별 연결 정보가 없다. 선택적 로컬 파일 `KIOSK_DEVICE_FILE`은 1초 간격으로 읽고 5초가 지난 표본은 확인 불가로 표시한다. 실물 수집기는 미구현이다. 데모 예시를 실측으로 해석하지 않는다.
+
+### 통신 검토안 요약
+
+- 로컬 경로는 `ws://127.0.0.1:8080/ws/kiosk` 및 `ws://127.0.0.1:8080/ws/task`다. 키오스크는 `KIOSK_A`, 복귀 지점은 `LOADING_STATION`이다.
+- 주문 채널은 `order.create`, `order.accepted`, `order.status`, `order.get`, `order.received`, `error`를 사용한다. 서버는 kiosk_id와 request_id 조합으로 중복을 판정한다. 작업 채널은 `task.start`, `task.status`, `task.received`, `task.release`와 오류 응답을 사용한다.
+- 서버의 QUEUED 이후 정상 경로는 PICKING → TRANSFERRING → WAIT_DOCK → LOADING → DELIVERING → WAIT_RECEIPT → RETURNING → COMPLETED다. 서버의 완료 저장과 해제 확인 후 IDLE로 돌아간다. 오류와 통신 단절 시 임의 복귀나 재출고를 금지한다.
+
+### 환경과 검증 기록
+
+| 위치 | 계획 및 확인 상태 |
+|---|---|
+| 노트북 1 | 네이티브 Ubuntu, ROS 2 Humble, RTX 4050 Laptop, SO-ARM 및 카메라 |
+| 노트북 2 | RoboDK, Bridge와 필요 시 SLAM·Nav2. 기존 지도 사용 또는 SLAM 후 지정 좌표 주행 검토 |
+| Pi 5 #1 | Raspberry Pi OS, 7인치 터치, 키오스크와 서버·DB. Task Manager도 배치 희망. ROS 2 Humble 구동 가능 여부를 먼저 검증하고 필요하면 분리 |
+| Pi 5 #2 | Raspberry Pi OS, TurtleBot3 Waffle 및 LiDAR |
+| Pi 5 #3 | Raspberry Pi OS, 별도 컨베이어와 Dobot Magician, RGB-D 연동 계획 |
+
+- 노트북 개발 환경은 nvm과 Node.js 24를 권장했다. 키오스크 설치 스크립트는 Electron 42.0.0을 지정한다. Node.js 24.24.0으로 원본의 `node apps/kiosk/test/kiosk.test.js`를 재실행해 13개가 통과했다. 기존 작업본에서 v1 정상 예제 대조, 모의 화면 전환, 전체 빌드 및 구조 검사를 통과했다.
+- 원본에 Electron 바이너리 파일은 있으나 GUI 실행, 화면 배치, Pi 터치, 배포 성공, 실제 서버 통신, ROS 네트워크, 실물 동작은 확인되지 않았다. 같은 네트워크 사용은 계획이며 별도 공유기는 없다.
+- `apps/kiosk`에서 `npm run setup` 후 `npm run demo`로 창 모드, `npm start -- --demo`로 전체 화면 모의 시연을 한다. `npm run dev`와 `npm start`는 실제 로컬 서버 연결 모드다. 노트북에서 Pi로는 node_modules를 제외한 앱만 복사하고 Pi에서 setup을 별도로 진행한다. 배포 대상은 실행 직전 확인하고 사용자 계정과 IP는 공유 문서에 고정하지 않는다.
+
+### 다음 작업 제안
+
+우선 키오스크의 기존 변경을 보존하고 Pi에서 모의 주문 한 건을 확인한다. 병행해서 장비 담당자와 v1을 검토한다. 다음 구현 후보는 Node.js 주문 서버와 SQLite, 모의 Task Manager를 이용한 한 건의 통합 시험이다. 실물 접근 기간에는 팔 이탈, 터틀봇 정차 및 수령 후 복귀 등 현장 검증을 우선한다.
+
+## 이후 작업 기록 양식
+
+날짜와 작업명을 제목으로 새 항목을 아래에 추가한다. 과거 검증 결과는 해당 시점 기록으로 보존한다.
+
+- 브랜치와 기준 커밋, 변경 파일 및 결정 사항
+- 실행한 검사와 관찰 결과, 모의·실물 구분
+- 미검증 범위, 미결 사항과 다음 행동
+- 선행 MR 또는 다른 담당자에게 필요한 사항

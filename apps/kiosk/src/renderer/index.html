@@ -3,11 +3,27 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Robot Logistics Platform</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>물류 키오스크</title>
     <link rel="stylesheet" href="style.css">
+    <script src="app.js" defer></script>
   </head>
   <body>
-    <main>키오스크 화면 준비 중</main>
-    <script src="app.js"></script>
+    <div class="kiosk">
+      <header class="topbar">
+        <div class="kiosk-identity">
+          <span id="kiosk-name" class="kiosk-name">키오스크 A</span>
+          <span id="demo-badge" class="demo-badge" hidden>데모</span>
+        </div>
+        <button id="device-toggle" class="small-button" type="button" data-action="toggle-devices">
+          <span class="icon icon-pulse" aria-hidden="true"></span>
+          장비 상태
+        </button>
+      </header>
+
+      <main id="screen" class="screen" tabindex="-1"></main>
+      <footer id="actions" class="actions" hidden></footer>
+      <p id="announcement" class="visually-hidden" role="status"></p>
+    </div>
   </body>
 </html>

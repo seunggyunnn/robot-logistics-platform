@@ -1,0 +1,11 @@
+# The device checks the latest vision sample before motion.
+string order_id
+string color
+---
+# Travel is forbidden until both conditions are confirmed.
+string error_code
+string message
+bool block_loaded
+bool arm_clear
+---
+string phase

@@ -1,0 +1,11 @@
+# Move the expected block to the pickup zone.
+string order_id
+string color
+---
+# Check color and position again after the belt stops.
+string error_code
+string message
+bool conveyor_stopped
+bool block_in_pick_zone
+---
+string phase

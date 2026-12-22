@@ -1,0 +1,12 @@
+# One block. color is RED, GREEN or BLUE.
+string order_id
+string color
+---
+# Require terminal SUCCEEDED, OK and BOTH confirmations.
+string error_code
+string message
+bool block_placed
+bool arm_clear
+---
+# Diagnostic only. Never advance the task on feedback.
+string phase

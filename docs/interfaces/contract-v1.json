@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "colors": ["RED", "GREEN", "BLUE"],
+  "actions": {
+    "PICKING": {
+      "name": "/logistics/so_arm/pick_and_place",
+      "type": "logistics_interfaces/action/PickAndPlace",
+      "confirm": ["block_placed", "arm_clear"]
+    },
+    "TRANSFERRING": {
+      "name": "/logistics/conveyor/transfer",
+      "type": "logistics_interfaces/action/Transfer",
+      "confirm": ["conveyor_stopped", "block_in_pick_zone"]
+    },
+    "LOADING": {
+      "name": "/logistics/dobot/load",
+      "type": "logistics_interfaces/action/Load",
+      "confirm": ["block_loaded", "arm_clear"]
+    },
+    "DELIVERING": {
+      "name": "/navigate_to_pose",
+      "type": "nav2_msgs/action/NavigateToPose",
+      "destination": "kiosk_id"
+    },
+    "RETURNING": {
+      "name": "/navigate_to_pose",
+      "type": "nav2_msgs/action/NavigateToPose",
+      "destination": "LOADING_STATION"
+    }
+  },
+  "topics": {
+    "/logistics/vision/status": "logistics_interfaces/msg/VisionStatus",
+    "/logistics/task/status": "logistics_interfaces/msg/TaskStatus"
+  },
+  "normal_path": [
+    "IDLE", "PICKING", "TRANSFERRING", "WAIT_DOCK", "LOADING",
+    "DELIVERING", "WAIT_RECEIPT", "RETURNING", "COMPLETED", "IDLE"
+  ],
+  "error_codes": [
+    "INVALID_REQUEST", "OUT_OF_STOCK", "BUSY", "NOT_READY", "ORDER_MISMATCH",
+    "INVALID_STATE", "PICK_FAILED", "TRANSFER_FAILED", "DOCK_INVALID",
+    "VISION_INVALID", "LOAD_FAILED", "NAV_FAILED", "GOAL_REJECTED",
+    "TIMEOUT", "CANCELED", "RESULT_UNKNOWN", "CONNECTION_LOST"
+  ]
+}

@@ -11,6 +11,7 @@ namespace rlp::task_manager {
 
 inline constexpr int kProtocolVersion = 1;
 inline constexpr std::size_t kMaxWsFrameBytes = 16384;
+inline constexpr std::size_t kMaxTerminatedOrderHistory = 1024;
 inline constexpr std::string_view kLoadingStationId = "LOADING_STATION";
 
 inline constexpr std::string_view kErrorOk = "OK";
@@ -32,25 +33,37 @@ inline constexpr std::string_view kErrorCanceled = "CANCELED";
 inline constexpr std::string_view kErrorResultUnknown = "RESULT_UNKNOWN";
 inline constexpr std::string_view kErrorConnectionLost = "CONNECTION_LOST";
 
-inline constexpr std::array<std::string_view, 3> kValidColors{
+inline constexpr auto kValidColors = std::to_array<std::string_view>({
     "RED",
     "GREEN",
     "BLUE",
-};
+});
 
-inline constexpr std::array<std::string_view, 17> kErrorCodes{
-    kErrorInvalidRequest, kErrorOutOfStock,    kErrorBusy,          kErrorNotReady,
-    kErrorOrderMismatch,  kErrorInvalidState,  kErrorPickFailed,    kErrorTransferFailed,
-    kErrorDockInvalid,    kErrorVisionInvalid, kErrorLoadFailed,    kErrorNavFailed,
-    kErrorGoalRejected,   kErrorTimeout,       kErrorCanceled,      kErrorResultUnknown,
+inline constexpr auto kErrorCodes = std::to_array<std::string_view>({
+    kErrorInvalidRequest,
+    kErrorOutOfStock,
+    kErrorBusy,
+    kErrorNotReady,
+    kErrorOrderMismatch,
+    kErrorInvalidState,
+    kErrorPickFailed,
+    kErrorTransferFailed,
+    kErrorDockInvalid,
+    kErrorVisionInvalid,
+    kErrorLoadFailed,
+    kErrorNavFailed,
+    kErrorGoalRejected,
+    kErrorTimeout,
+    kErrorCanceled,
+    kErrorResultUnknown,
     kErrorConnectionLost,
-};
+});
 
-inline constexpr std::array<std::string_view, 3> kSupportedExecutionModes{
+inline constexpr auto kSupportedExecutionModes = std::to_array<std::string_view>({
     "REAL",
     "MOCK",
     "SIM",
-};
+});
 
 enum class TaskState : std::uint8_t {
     Idle = 0,
@@ -139,18 +152,23 @@ enum class ActionTerminalStatus : std::uint8_t {
 }
 
 [[nodiscard]] constexpr bool is_valid_color(std::string_view color) noexcept {
-    return std::ranges::any_of(kValidColors,
-                               [color](const std::string_view item) noexcept { return item == color; });
+    return std::ranges::find(kValidColors, color) != kValidColors.end();
 }
 
 [[nodiscard]] constexpr bool is_valid_error_code(std::string_view code) noexcept {
-    return std::ranges::any_of(kErrorCodes,
-                               [code](const std::string_view item) noexcept { return item == code; });
+    return std::ranges::find(kErrorCodes, code) != kErrorCodes.end();
 }
 
 [[nodiscard]] constexpr bool is_supported_execution_mode(std::string_view mode) noexcept {
-    return std::ranges::any_of(kSupportedExecutionModes,
-                               [mode](const std::string_view item) noexcept { return item == mode; });
+    return std::ranges::find(kSupportedExecutionModes, mode) != kSupportedExecutionModes.end();
 }
+
+// Compile-time contract checks for the pure helpers shared with docs/interfaces.
+static_assert(to_string(TaskState::WaitDock) == "WAIT_DOCK");
+static_assert(to_string(ActionKind::NavigateReturn) == "NAVIGATE_RETURN");
+static_assert(is_valid_id("O-001") && !is_valid_id("") && !is_valid_id("bad id"));
+static_assert(is_valid_color("RED") && !is_valid_color("YELLOW"));
+static_assert(is_valid_error_code("RESULT_UNKNOWN") && !is_valid_error_code(kErrorOk));
+static_assert(is_supported_execution_mode("MOCK") && !is_supported_execution_mode("TWIN"));
 
 } // namespace rlp::task_manager

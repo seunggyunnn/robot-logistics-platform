@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -34,8 +35,8 @@ struct DestinationPose {
 
 struct VisionSample {
     std::chrono::steady_clock::time_point received_at{};
-    std::int64_t stamp_ns = 0;
-    std::int64_t ros_now_ns = 0;
+    std::chrono::nanoseconds stamp{0};
+    std::chrono::nanoseconds ros_now{0};
     std::string frame_id;
     bool block_detected = false;
     std::string color;
@@ -59,23 +60,25 @@ struct TaskStatusSnapshot {
 };
 
 struct TaskManagerConfig {
+    using Ms = std::chrono::milliseconds;
+
     std::string execution_mode;
     std::string ws_url = "ws://127.0.0.1:8080/ws/task";
-    std::int64_t reconnect_interval_ms = 2000;
-    std::int64_t tick_interval_ms = 50;
-    std::int64_t action_accept_timeout_ms = 3000;
-    std::int64_t picking_timeout_ms = 30000;
-    std::int64_t transferring_timeout_ms = 15000;
-    std::int64_t wait_dock_timeout_ms = 20000;
-    std::int64_t loading_timeout_ms = 30000;
-    std::int64_t delivering_timeout_ms = 120000;
-    std::int64_t returning_timeout_ms = 120000;
+    Ms reconnect_interval{2000};
+    Ms tick_interval{50};
+    Ms action_accept_timeout{3000};
+    Ms picking_timeout{30000};
+    Ms transferring_timeout{15000};
+    Ms wait_dock_timeout{20000};
+    Ms loading_timeout{30000};
+    Ms delivering_timeout{120000};
+    Ms returning_timeout{120000};
     std::string vision_frame_id = "workcell";
-    std::int64_t vision_max_age_ms = 500;
-    std::int64_t vision_max_future_skew_ms = 100;
-    std::int64_t dock_hold_ms = 1000;
+    Ms vision_max_age{500};
+    Ms vision_max_future_skew{100};
+    Ms dock_hold{1000};
     bool require_block_position_valid = false;
-    std::map<std::string, DestinationPose> destinations;
+    std::map<std::string, DestinationPose, std::less<>> destinations;
 };
 
 enum class ServerMessageType : std::uint8_t {
@@ -98,10 +101,10 @@ struct ParsedServerMessage {
 };
 
 [[nodiscard]] std::string serialize_task_status(const TaskStatusSnapshot &snapshot);
-[[nodiscard]] std::string serialize_error_frame(const std::string &order_id,
-                                                const std::string &error_code,
-                                                const std::string &message,
-                                                const std::string &request_id = "");
+[[nodiscard]] std::string serialize_error_frame(std::string_view order_id,
+                                                std::string_view error_code,
+                                                std::string_view message,
+                                                std::string_view request_id = "");
 [[nodiscard]] ParsedServerMessage parse_server_frame(std::string_view raw_json);
 
 } // namespace rlp::task_manager

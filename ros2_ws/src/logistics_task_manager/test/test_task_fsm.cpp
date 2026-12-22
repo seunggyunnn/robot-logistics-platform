@@ -29,17 +29,17 @@ TaskManagerConfig make_valid_config() {
     TaskManagerConfig cfg;
     cfg.execution_mode = "MOCK";
     cfg.ws_url = "ws://127.0.0.1:8080/ws/task";
-    cfg.action_accept_timeout_ms = 3000;
-    cfg.picking_timeout_ms = 30000;
-    cfg.transferring_timeout_ms = 15000;
-    cfg.wait_dock_timeout_ms = 20000;
-    cfg.loading_timeout_ms = 30000;
-    cfg.delivering_timeout_ms = 120000;
-    cfg.returning_timeout_ms = 120000;
+    cfg.action_accept_timeout = 3000ms;
+    cfg.picking_timeout = 30000ms;
+    cfg.transferring_timeout = 15000ms;
+    cfg.wait_dock_timeout = 20000ms;
+    cfg.loading_timeout = 30000ms;
+    cfg.delivering_timeout = 120000ms;
+    cfg.returning_timeout = 120000ms;
     cfg.vision_frame_id = "workcell";
-    cfg.vision_max_age_ms = 500;
-    cfg.vision_max_future_skew_ms = 100;
-    cfg.dock_hold_ms = 1000;
+    cfg.vision_max_age = 500ms;
+    cfg.vision_max_future_skew = 100ms;
+    cfg.dock_hold = 1000ms;
 
     cfg.destinations["KIOSK_A"] = DestinationPose{
         .frame_id = "map", .x = 2.0, .y = 1.0, .z = 0.0, .qx = 0.0, .qy = 0.0, .qz = 0.0,
@@ -54,8 +54,8 @@ VisionSample make_vision_sample(Clock::time_point now, std::int64_t stamp_ns,
                                 const std::string &color = "RED", bool dock_ok = true) {
     return VisionSample{
         .received_at = now,
-        .stamp_ns = stamp_ns,
-        .ros_now_ns = stamp_ns,
+        .stamp = std::chrono::nanoseconds{stamp_ns},
+        .ros_now = std::chrono::nanoseconds{stamp_ns},
         .frame_id = "workcell",
         .block_detected = true,
         .color = color,
@@ -67,7 +67,8 @@ VisionSample make_vision_sample(Clock::time_point now, std::int64_t stamp_ns,
     };
 }
 
-template <FsmEffectAlternative T> std::vector<T> collect_effects(std::span<const FsmEffect> effects) {
+template <FsmEffectAlternative T>
+std::vector<T> collect_effects(std::span<const FsmEffect> effects) {
     std::vector<T> out;
     for (const auto &ef : effects) {
         if (const auto *ptr = std::get_if<T>(&ef)) {
@@ -444,6 +445,95 @@ TEST(TaskFsmTest, TimeoutsTriggerCancelAndIgnoreLateSuccessAndShutdownCancels) {
     const auto cancels = collect_effects<CancelActiveGoalEffect>(ef);
     ASSERT_EQ(cancels.size(), 1U);
     EXPECT_EQ(cancels[0].goal_uuid, "u-shut");
+}
+
+// Drives one order from task.start up to WAIT_DOCK with every device confirmation valid.
+void reach_wait_dock(TaskFsm &fsm, const std::string &order_id, Clock::time_point t) {
+    auto ef = fsm.on_server_message(make_task_start(order_id), t);
+    const auto pick = collect_effects<SendPickAndPlaceGoalEffect>(ef).at(0).attempt_id;
+    (void)fsm.on_action_accepted(ActionKind::PickAndPlace, pick, "pick-" + order_id, t);
+    ef = fsm.on_pick_result(pick, "pick-" + order_id, ActionTerminalStatus::Succeeded, "OK", "",
+                            true, true, t);
+    const auto transfer = collect_effects<SendTransferGoalEffect>(ef).at(0).attempt_id;
+    (void)fsm.on_action_accepted(ActionKind::Transfer, transfer, "xfer-" + order_id, t);
+    (void)fsm.on_transfer_result(transfer, "xfer-" + order_id, ActionTerminalStatus::Succeeded,
+                                 "OK", "", true, true, t);
+}
+
+// Completes one whole order (start -> release). stamp_ns must keep increasing across orders.
+void complete_order(TaskFsm &fsm, const std::string &order_id, Clock::time_point &t,
+                    std::int64_t &stamp_ns) {
+    reach_wait_dock(fsm, order_id, t);
+    t += 10ms;
+    stamp_ns += 1'000'000'000LL;
+    (void)fsm.on_vision_sample(make_vision_sample(t, stamp_ns), t);
+    t += 1000ms;
+    stamp_ns += 1'000'000'000LL;
+    auto ef = fsm.on_vision_sample(make_vision_sample(t, stamp_ns), t);
+    const auto load = collect_effects<SendLoadGoalEffect>(ef).at(0).attempt_id;
+    (void)fsm.on_action_accepted(ActionKind::Load, load, "load-" + order_id, t);
+    ef = fsm.on_load_result(load, "load-" + order_id, ActionTerminalStatus::Succeeded, "OK", "",
+                            true, true, t);
+    const auto deliver = collect_effects<SendNavigateGoalEffect>(ef).at(0).attempt_id;
+    (void)fsm.on_action_accepted(ActionKind::NavigateDeliver, deliver, "nav-" + order_id, t);
+    (void)fsm.on_navigate_result(ActionKind::NavigateDeliver, deliver, "nav-" + order_id,
+                                 ActionTerminalStatus::Succeeded, "", t);
+    ef = fsm.on_server_message(make_task_received(order_id), t);
+    const auto back = collect_effects<SendNavigateGoalEffect>(ef).at(0).attempt_id;
+    (void)fsm.on_action_accepted(ActionKind::NavigateReturn, back, "ret-" + order_id, t);
+    (void)fsm.on_navigate_result(ActionKind::NavigateReturn, back, "ret-" + order_id,
+                                 ActionTerminalStatus::Succeeded, "", t);
+    (void)fsm.on_server_message(make_task_release(order_id), t);
+}
+
+TEST(TaskFsmTest, FinishedOrderCannotRestartAndHistoryStaysBounded) {
+    auto t = Clock::now();
+    std::int64_t stamp_ns = 0;
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    (void)fsm.on_ws_connected(t);
+
+    complete_order(fsm, "O-0", t, stamp_ns);
+    ASSERT_EQ(fsm.state(), TaskState::Idle);
+    auto ef = fsm.on_server_message(make_task_start("O-0"), t);
+    EXPECT_EQ(collect_effects<SendWsErrorEffect>(ef).at(0).error_code, "INVALID_STATE");
+    EXPECT_EQ(fsm.state(), TaskState::Idle);
+
+    // Push the history past its cap: the oldest id is forgotten, the newest is still blocked.
+    constexpr std::size_t kExtraOrders = kMaxTerminatedOrderHistory + 5;
+    for (std::size_t i = 1; i <= kExtraOrders; ++i) {
+        complete_order(fsm, "O-" + std::to_string(i), t, stamp_ns);
+        ASSERT_EQ(fsm.state(), TaskState::Idle);
+    }
+    ef = fsm.on_server_message(make_task_start("O-" + std::to_string(kExtraOrders)), t);
+    EXPECT_EQ(collect_effects<SendWsErrorEffect>(ef).at(0).error_code, "INVALID_STATE");
+    ef = fsm.on_server_message(make_task_start("O-0"), t);
+    EXPECT_EQ(fsm.state(), TaskState::Picking);
+    EXPECT_EQ(collect_effects<SendPickAndPlaceGoalEffect>(ef).size(), 1U);
+}
+
+TEST(TaskFsmTest, VisionWithBadTimestampsNeverReachesLoading) {
+    auto t = Clock::now();
+    TaskFsm fsm(make_valid_config());
+    fsm.set_servers_ready(true);
+    (void)fsm.on_ws_connected(t);
+    reach_wait_dock(fsm, "O-1", t);
+    ASSERT_EQ(fsm.state(), TaskState::WaitDock);
+
+    // Non-positive capture time, a capture far in the future, and a stale capture are all
+    // rejected, so holding them for longer than dock_hold must not start LOADING.
+    auto non_positive = make_vision_sample(t + 10ms, 0);
+    auto future = make_vision_sample(t + 10ms, 5'000'000'000LL);
+    future.ros_now = std::chrono::nanoseconds{1'000'000'000LL};
+    auto stale = make_vision_sample(t + 10ms, 1'000'000'000LL);
+    stale.ros_now = std::chrono::nanoseconds{9'000'000'000LL};
+    for (const auto &sample : {non_positive, future, stale}) {
+        t += 10ms;
+        (void)fsm.on_vision_sample(sample, t);
+        t += 1500ms;
+        (void)fsm.on_tick(t);
+        EXPECT_EQ(fsm.state(), TaskState::WaitDock);
+    }
 }
 
 } // namespace

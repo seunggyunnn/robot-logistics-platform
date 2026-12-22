@@ -55,21 +55,22 @@ TaskManagerNode::TaskManagerNode(const rclcpp::NodeOptions &options)
                 enqueue_ws_event(WsEvent::Kind::Disconnected, reason);
             },
         .on_message =
-            [this](const std::string &payload) { enqueue_ws_event(WsEvent::Kind::Message, payload); },
+            [this](const std::string &payload) {
+                enqueue_ws_event(WsEvent::Kind::Message, payload);
+            },
         .on_error =
             [this](const std::string &err) { enqueue_ws_event(WsEvent::Kind::Error, err); },
     };
 
-    ws_client_ =
-        std::make_unique<WebSocketClient>(config_.ws_url, config_.reconnect_interval_ms, callbacks);
+    ws_client_ = std::make_unique<WebSocketClient>(config_.ws_url, config_.reconnect_interval,
+                                                   std::move(callbacks));
     if (!ws_client_->start()) {
         RCLCPP_ERROR(this->get_logger(), "[%s] WebSocket 클라이언트 시작 실패: %s",
                      config_.execution_mode.c_str(), config_.ws_url.c_str());
     }
 
-    const auto tick_period =
-        std::max(10ms, std::chrono::milliseconds(config_.tick_interval_ms));
-    tick_timer_ = this->create_wall_timer(tick_period, [this] { on_tick(); });
+    tick_timer_ = this->create_wall_timer(std::max(10ms, config_.tick_interval),
+                                          [this] { on_tick(); });
 
     RCLCPP_INFO(this->get_logger(), "Task Manager 초기화 완료 (mode=%s, ws=%s)",
                 config_.execution_mode.empty() ? "UNSET" : config_.execution_mode.c_str(),
@@ -94,27 +95,43 @@ void TaskManagerNode::shutdown() {
     }
 }
 
+// Out-of-range timing parameters are clamped (with a warning) instead of trusted: a negative
+// or absurdly large value would otherwise disable a safety timeout or overflow later math.
+std::chrono::milliseconds TaskManagerNode::read_duration_ms(const std::string &name,
+                                                            std::chrono::milliseconds default_value,
+                                                            std::chrono::milliseconds min_value,
+                                                            std::chrono::milliseconds max_value) {
+    const auto raw = this->declare_parameter<std::int64_t>(name, default_value.count());
+    const auto clamped = std::clamp<std::int64_t>(raw, min_value.count(), max_value.count());
+    if (clamped != raw) {
+        RCLCPP_WARN(this->get_logger(), "파라미터 %s=%ld 가 허용 범위(%ld~%ld ms)를 벗어나 %ld로 보정",
+                    name.c_str(), static_cast<long>(raw), static_cast<long>(min_value.count()),
+                    static_cast<long>(max_value.count()), static_cast<long>(clamped));
+    }
+    return std::chrono::milliseconds{clamped};
+}
+
 TaskManagerConfig TaskManagerNode::load_config() {
+    constexpr auto kMaxTimeout = std::chrono::milliseconds{3600000};
     TaskManagerConfig cfg;
     cfg.execution_mode = this->declare_parameter<std::string>("execution_mode", "");
     cfg.ws_url = this->declare_parameter<std::string>("ws_url", "ws://127.0.0.1:8080/ws/task");
-    cfg.reconnect_interval_ms = this->declare_parameter<std::int64_t>("reconnect_interval_ms", 2000);
-    cfg.tick_interval_ms = this->declare_parameter<std::int64_t>("tick_interval_ms", 50);
-    cfg.action_accept_timeout_ms =
-        this->declare_parameter<std::int64_t>("action_accept_timeout_ms", 3000);
-    cfg.picking_timeout_ms = this->declare_parameter<std::int64_t>("picking_timeout_ms", 30000);
-    cfg.transferring_timeout_ms =
-        this->declare_parameter<std::int64_t>("transferring_timeout_ms", 15000);
-    cfg.wait_dock_timeout_ms = this->declare_parameter<std::int64_t>("wait_dock_timeout_ms", 20000);
-    cfg.loading_timeout_ms = this->declare_parameter<std::int64_t>("loading_timeout_ms", 30000);
-    cfg.delivering_timeout_ms =
-        this->declare_parameter<std::int64_t>("delivering_timeout_ms", 120000);
-    cfg.returning_timeout_ms = this->declare_parameter<std::int64_t>("returning_timeout_ms", 120000);
+    cfg.reconnect_interval = read_duration_ms("reconnect_interval_ms", 2000ms, 10ms, kMaxTimeout);
+    cfg.tick_interval = read_duration_ms("tick_interval_ms", 50ms, 10ms, 10000ms);
+    cfg.action_accept_timeout =
+        read_duration_ms("action_accept_timeout_ms", 3000ms, 10ms, kMaxTimeout);
+    cfg.picking_timeout = read_duration_ms("picking_timeout_ms", 30000ms, 10ms, kMaxTimeout);
+    cfg.transferring_timeout =
+        read_duration_ms("transferring_timeout_ms", 15000ms, 10ms, kMaxTimeout);
+    cfg.wait_dock_timeout = read_duration_ms("wait_dock_timeout_ms", 20000ms, 10ms, kMaxTimeout);
+    cfg.loading_timeout = read_duration_ms("loading_timeout_ms", 30000ms, 10ms, kMaxTimeout);
+    cfg.delivering_timeout =
+        read_duration_ms("delivering_timeout_ms", 120000ms, 10ms, kMaxTimeout);
+    cfg.returning_timeout = read_duration_ms("returning_timeout_ms", 120000ms, 10ms, kMaxTimeout);
     cfg.vision_frame_id = this->declare_parameter<std::string>("vision_frame_id", "workcell");
-    cfg.vision_max_age_ms = this->declare_parameter<std::int64_t>("vision_max_age_ms", 500);
-    cfg.vision_max_future_skew_ms =
-        this->declare_parameter<std::int64_t>("vision_max_future_skew_ms", 100);
-    cfg.dock_hold_ms = this->declare_parameter<std::int64_t>("dock_hold_ms", 1000);
+    cfg.vision_max_age = read_duration_ms("vision_max_age_ms", 500ms, 10ms, 60000ms);
+    cfg.vision_max_future_skew = read_duration_ms("vision_max_future_skew_ms", 100ms, 0ms, 10000ms);
+    cfg.dock_hold = read_duration_ms("dock_hold_ms", 1000ms, 0ms, 60000ms);
     cfg.require_block_position_valid =
         this->declare_parameter<bool>("require_block_position_valid", false);
 
@@ -144,7 +161,7 @@ bool TaskManagerNode::are_action_servers_ready() const {
 }
 
 void TaskManagerNode::enqueue_ws_event(WsEvent::Kind kind, std::string text) {
-    std::lock_guard<std::mutex> lock(ws_mutex_);
+    const std::scoped_lock lock(ws_mutex_);
     ws_queue_.push_back(WsEvent{.kind = kind, .text = std::move(text)});
 }
 
@@ -155,7 +172,7 @@ void TaskManagerNode::on_tick() {
 
     std::deque<WsEvent> events;
     {
-        std::lock_guard<std::mutex> lock(ws_mutex_);
+        const std::scoped_lock lock(ws_mutex_);
         events.swap(ws_queue_);
     }
 
@@ -190,8 +207,8 @@ void TaskManagerNode::on_vision_msg(const VisionStatusMsg::SharedPtr msg) {
     const auto now = std::chrono::steady_clock::now();
     VisionSample sample{
         .received_at = now,
-        .stamp_ns = rclcpp::Time(msg->header.stamp).nanoseconds(),
-        .ros_now_ns = this->now().nanoseconds(),
+        .stamp = std::chrono::nanoseconds{rclcpp::Time(msg->header.stamp).nanoseconds()},
+        .ros_now = std::chrono::nanoseconds{this->now().nanoseconds()},
         .frame_id = msg->header.frame_id,
         .block_detected = msg->block_detected,
         .color = msg->color,
@@ -260,6 +277,9 @@ void TaskManagerNode::clear_active_handles() {
     nav_handle_.reset();
 }
 
+// Every Action callback below first checks shutdown_done_: after shutdown() the FSM no longer
+// owns an active order, so late responses must not drive it (or start a goal that outlives us).
+
 void TaskManagerNode::send_pick_goal(const SendPickAndPlaceGoalEffect &effect) {
     clear_active_handles();
     PickAndPlace::Goal goal;
@@ -270,6 +290,12 @@ void TaskManagerNode::send_pick_goal(const SendPickAndPlaceGoalEffect &effect) {
     const auto attempt_id = effect.attempt_id;
     options.goal_response_callback =
         [this, attempt_id](const rclcpp_action::ClientGoalHandle<PickAndPlace>::SharedPtr &handle) {
+            if (shutdown_done_) {
+                if (handle) {
+                    pick_client_->async_cancel_goal(handle);
+                }
+                return;
+            }
             if (!handle) {
                 apply_effects(fsm_->on_action_rejected(
                     ActionKind::PickAndPlace, attempt_id, "SO-ARM Goal이 거절되었습니다.",
@@ -290,15 +316,18 @@ void TaskManagerNode::send_pick_goal(const SendPickAndPlaceGoalEffect &effect) {
         [this, order_id = effect.order.order_id](
             rclcpp_action::ClientGoalHandle<PickAndPlace>::SharedPtr,
             const std::shared_ptr<const PickAndPlace::Feedback> feedback) {
-            if (feedback) {
-                RCLCPP_DEBUG(this->get_logger(), "[%s] PICKING feedback order=%s phase=%s",
-                             config_.execution_mode.c_str(), order_id.c_str(),
-                             feedback->phase.c_str());
+            if (shutdown_done_ || !feedback) {
+                return;
             }
+            RCLCPP_DEBUG(this->get_logger(), "[%s] PICKING feedback order=%s phase=%s",
+                         config_.execution_mode.c_str(), order_id.c_str(), feedback->phase.c_str());
         };
     options.result_callback =
         [this, attempt_id](
             const rclcpp_action::ClientGoalHandle<PickAndPlace>::WrappedResult &wrapped) {
+            if (shutdown_done_) {
+                return;
+            }
             pick_handle_.reset();
             const std::string uuid = rclcpp_action::to_string(wrapped.goal_id);
             const std::string code = wrapped.result ? wrapped.result->error_code : "";
@@ -322,6 +351,12 @@ void TaskManagerNode::send_transfer_goal(const SendTransferGoalEffect &effect) {
     const auto attempt_id = effect.attempt_id;
     options.goal_response_callback =
         [this, attempt_id](const rclcpp_action::ClientGoalHandle<Transfer>::SharedPtr &handle) {
+            if (shutdown_done_) {
+                if (handle) {
+                    transfer_client_->async_cancel_goal(handle);
+                }
+                return;
+            }
             if (!handle) {
                 apply_effects(fsm_->on_action_rejected(
                     ActionKind::Transfer, attempt_id, "컨베이어 Goal이 거절되었습니다.",
@@ -342,15 +377,18 @@ void TaskManagerNode::send_transfer_goal(const SendTransferGoalEffect &effect) {
         [this, order_id = effect.order.order_id](
             rclcpp_action::ClientGoalHandle<Transfer>::SharedPtr,
             const std::shared_ptr<const Transfer::Feedback> feedback) {
-            if (feedback) {
-                RCLCPP_DEBUG(this->get_logger(), "[%s] TRANSFERRING feedback order=%s phase=%s",
-                             config_.execution_mode.c_str(), order_id.c_str(),
-                             feedback->phase.c_str());
+            if (shutdown_done_ || !feedback) {
+                return;
             }
+            RCLCPP_DEBUG(this->get_logger(), "[%s] TRANSFERRING feedback order=%s phase=%s",
+                         config_.execution_mode.c_str(), order_id.c_str(), feedback->phase.c_str());
         };
     options.result_callback =
         [this, attempt_id](
             const rclcpp_action::ClientGoalHandle<Transfer>::WrappedResult &wrapped) {
+            if (shutdown_done_) {
+                return;
+            }
             transfer_handle_.reset();
             const std::string uuid = rclcpp_action::to_string(wrapped.goal_id);
             const std::string code = wrapped.result ? wrapped.result->error_code : "";
@@ -374,6 +412,12 @@ void TaskManagerNode::send_load_goal(const SendLoadGoalEffect &effect) {
     const auto attempt_id = effect.attempt_id;
     options.goal_response_callback =
         [this, attempt_id](const rclcpp_action::ClientGoalHandle<Load>::SharedPtr &handle) {
+            if (shutdown_done_) {
+                if (handle) {
+                    load_client_->async_cancel_goal(handle);
+                }
+                return;
+            }
             if (!handle) {
                 apply_effects(fsm_->on_action_rejected(
                     ActionKind::Load, attempt_id, "Dobot Goal이 거절되었습니다.",
@@ -393,14 +437,17 @@ void TaskManagerNode::send_load_goal(const SendLoadGoalEffect &effect) {
         [this, order_id = effect.order.order_id](
             rclcpp_action::ClientGoalHandle<Load>::SharedPtr,
             const std::shared_ptr<const Load::Feedback> feedback) {
-            if (feedback) {
-                RCLCPP_DEBUG(this->get_logger(), "[%s] LOADING feedback order=%s phase=%s",
-                             config_.execution_mode.c_str(), order_id.c_str(),
-                             feedback->phase.c_str());
+            if (shutdown_done_ || !feedback) {
+                return;
             }
+            RCLCPP_DEBUG(this->get_logger(), "[%s] LOADING feedback order=%s phase=%s",
+                         config_.execution_mode.c_str(), order_id.c_str(), feedback->phase.c_str());
         };
     options.result_callback =
         [this, attempt_id](const rclcpp_action::ClientGoalHandle<Load>::WrappedResult &wrapped) {
+            if (shutdown_done_) {
+                return;
+            }
             load_handle_.reset();
             const std::string uuid = rclcpp_action::to_string(wrapped.goal_id);
             const std::string code = wrapped.result ? wrapped.result->error_code : "";
@@ -434,6 +481,12 @@ void TaskManagerNode::send_navigate_goal(const SendNavigateGoalEffect &effect) {
     options.goal_response_callback =
         [this, kind, attempt_id](
             const rclcpp_action::ClientGoalHandle<NavigateToPose>::SharedPtr &handle) {
+            if (shutdown_done_) {
+                if (handle) {
+                    nav_client_->async_cancel_goal(handle);
+                }
+                return;
+            }
             if (!handle) {
                 apply_effects(fsm_->on_action_rejected(kind, attempt_id,
                                                        "Nav2 Goal이 거절되었습니다.",
@@ -452,6 +505,9 @@ void TaskManagerNode::send_navigate_goal(const SendNavigateGoalEffect &effect) {
     options.result_callback =
         [this, kind, attempt_id](
             const rclcpp_action::ClientGoalHandle<NavigateToPose>::WrappedResult &wrapped) {
+            if (shutdown_done_) {
+                return;
+            }
             nav_handle_.reset();
             const std::string uuid = rclcpp_action::to_string(wrapped.goal_id);
             const std::string msg = wrapped.code == rclcpp_action::ResultCode::SUCCEEDED
@@ -466,16 +522,31 @@ void TaskManagerNode::send_navigate_goal(const SendNavigateGoalEffect &effect) {
 
 void TaskManagerNode::cancel_goal(const CancelActiveGoalEffect &effect) {
     canceled_attempt_id_ = effect.attempt_id;
-    if (effect.kind == ActionKind::PickAndPlace && pick_handle_) {
-        pick_client_->async_cancel_goal(pick_handle_);
-    } else if (effect.kind == ActionKind::Transfer && transfer_handle_) {
-        transfer_client_->async_cancel_goal(transfer_handle_);
-    } else if (effect.kind == ActionKind::Load && load_handle_) {
-        load_client_->async_cancel_goal(load_handle_);
-    } else if ((effect.kind == ActionKind::NavigateDeliver ||
-                effect.kind == ActionKind::NavigateReturn) &&
-               nav_handle_) {
-        nav_client_->async_cancel_goal(nav_handle_);
+    using enum ActionKind;
+    switch (effect.kind) {
+    case PickAndPlace:
+        if (pick_handle_) {
+            pick_client_->async_cancel_goal(pick_handle_);
+        }
+        break;
+    case Transfer:
+        if (transfer_handle_) {
+            transfer_client_->async_cancel_goal(transfer_handle_);
+        }
+        break;
+    case Load:
+        if (load_handle_) {
+            load_client_->async_cancel_goal(load_handle_);
+        }
+        break;
+    case NavigateDeliver:
+    case NavigateReturn:
+        if (nav_handle_) {
+            nav_client_->async_cancel_goal(nav_handle_);
+        }
+        break;
+    case None:
+        break;
     }
 }
 

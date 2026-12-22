@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cstdint>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -26,11 +26,12 @@ struct WebSocketCallbacks {
 };
 
 /**
- * Asynchronous Boost.Beast WebSocket client with automatic reconnection and jthread RAII shutdown.
+ * Asynchronous Boost.Beast WebSocket client with automatic reconnection.
+ * One std::jthread runs the io_context; a single std::stop_source drives shutdown.
  */
 class WebSocketClient {
   public:
-    WebSocketClient(std::string url, std::int64_t reconnect_interval_ms,
+    WebSocketClient(std::string url, std::chrono::milliseconds reconnect_interval,
                     WebSocketCallbacks callbacks);
     ~WebSocketClient();
 
@@ -46,7 +47,7 @@ class WebSocketClient {
     struct Impl;
 
     std::string url_;
-    std::int64_t reconnect_interval_ms_;
+    std::chrono::milliseconds reconnect_interval_;
     WebSocketCallbacks callbacks_;
     std::shared_ptr<Impl> impl_;
 };

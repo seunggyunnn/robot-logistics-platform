@@ -153,7 +153,7 @@ TEST(WebSocketClientTest, ConnectsSendsReceivesAndReconnects) {
         .on_error = {},
     };
 
-    WebSocketClient client(url, 80, cb);
+    WebSocketClient client(url, 80ms, cb);
     ASSERT_TRUE(client.start());
 
     {
@@ -189,6 +189,60 @@ TEST(WebSocketClientTest, ConnectsSendsReceivesAndReconnects) {
     client.stop();
     EXPECT_FALSE(client.is_connected());
     server->stop();
+}
+
+// Regression for the shutdown ordering: stop() right after a burst of sends must wait for the
+// in-flight write before closing, and must not hang or touch freed buffers.
+TEST(WebSocketClientTest, StopsCleanlyDuringPendingWrites) {
+    LocalWsEchoServer server(0);
+    const std::string url = "ws://127.0.0.1:" + std::to_string(server.port()) + "/ws/task";
+
+    std::mutex mu;
+    std::condition_variable cv;
+    bool connected = false;
+    WebSocketCallbacks cb{
+        .on_connected =
+            [&] {
+                std::lock_guard<std::mutex> lock(mu);
+                connected = true;
+                cv.notify_all();
+            },
+        .on_disconnected = {},
+        .on_message = {},
+        .on_error = {},
+    };
+
+    for (int round = 0; round < 5; ++round) {
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            connected = false;
+        }
+        WebSocketClient client(url, 50ms, cb);
+        ASSERT_TRUE(client.start());
+        {
+            std::unique_lock<std::mutex> lock(mu);
+            ASSERT_TRUE(cv.wait_for(lock, 3s, [&] { return connected; }));
+        }
+        for (int i = 0; i < 200; ++i) {
+            client.send(std::string(512, 'x'));
+        }
+        const auto begin = std::chrono::steady_clock::now();
+        client.stop();
+        EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s);
+        EXPECT_FALSE(client.is_connected());
+    }
+}
+
+// Stopping before the connection is ever established must also return promptly.
+TEST(WebSocketClientTest, StopsWhileStillConnecting) {
+    // Nothing listens on this port, so the client keeps retrying until stop() is called.
+    WebSocketClient client("ws://127.0.0.1:1/ws/task", 20ms, WebSocketCallbacks{});
+    ASSERT_TRUE(client.start());
+    std::this_thread::sleep_for(60ms);
+    const auto begin = std::chrono::steady_clock::now();
+    client.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - begin, 2s);
+    EXPECT_FALSE(client.is_connected());
 }
 
 } // namespace

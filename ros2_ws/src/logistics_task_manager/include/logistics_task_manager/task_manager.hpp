@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -45,6 +46,9 @@ class TaskManagerNode : public rclcpp::Node {
     };
 
     [[nodiscard]] TaskManagerConfig load_config();
+    [[nodiscard]] std::chrono::milliseconds
+    read_duration_ms(const std::string &name, std::chrono::milliseconds default_value,
+                     std::chrono::milliseconds min_value, std::chrono::milliseconds max_value);
     [[nodiscard]] bool are_action_servers_ready() const;
     void on_tick();
     void on_vision_msg(const VisionStatusMsg::SharedPtr msg);

@@ -2,6 +2,8 @@
 
 #include <chrono>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -178,7 +180,8 @@ class TaskFsm {
                           std::vector<FsmEffect> &effects);
     void enter_wait_receipt(std::chrono::steady_clock::time_point now,
                             std::vector<FsmEffect> &effects);
-    void begin_returning(std::chrono::steady_clock::time_point now,
+    void begin_returning(const DestinationPose &loading_station,
+                         std::chrono::steady_clock::time_point now,
                          std::vector<FsmEffect> &effects);
     void enter_completed(std::chrono::steady_clock::time_point now,
                          std::vector<FsmEffect> &effects);
@@ -186,9 +189,10 @@ class TaskFsm {
                      std::chrono::steady_clock::time_point now, std::vector<FsmEffect> &effects);
     void reset_to_idle(std::chrono::steady_clock::time_point now, std::vector<FsmEffect> &effects);
 
+    void remember_terminated_order(const std::string &order_id);
     void emit_status(std::vector<FsmEffect> &effects) const;
-    void log_info(const std::string &msg, std::vector<FsmEffect> &effects) const;
-    void log_error(const std::string &msg, std::vector<FsmEffect> &effects) const;
+    void log_info(std::string msg, std::vector<FsmEffect> &effects) const;
+    void log_error(std::string msg, std::vector<FsmEffect> &effects) const;
     [[nodiscard]] std::int64_t elapsed_ms(std::chrono::steady_clock::time_point now) const;
     [[nodiscard]] bool validate_start_preconditions(const std::string &kiosk_id,
                                                     std::string &reason) const;
@@ -215,11 +219,11 @@ class TaskFsm {
     PendingAdvance pending_advance_ = PendingAdvance::None;
 
     std::optional<VisionSample> latest_vision_;
-    bool has_last_vision_stamp_ = false;
-    std::int64_t last_vision_stamp_ns_ = 0;
+    std::optional<std::chrono::nanoseconds> last_vision_stamp_;
     bool seen_vision_in_wait_dock_ = false;
 
-    std::set<std::string> terminated_orders_;
+    std::set<std::string, std::less<>> terminated_orders_;
+    std::deque<std::string> terminated_order_history_;
 };
 
 } // namespace rlp::task_manager

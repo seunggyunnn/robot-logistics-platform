@@ -20,12 +20,18 @@ constexpr std::array<std::string_view, 3> kTaskReleaseKeys{"v", "type", "order_i
 constexpr std::array<std::string_view, 6> kErrorKeys{"v", "type", "request_id", "order_id",
                                                      "error_code", "message"};
 
+// Object keys are unique, so equal size plus "every key is expected" means an exact key set.
+// Comparing string_views avoids the temporary std::string a json::contains() lookup would need.
 bool has_exact_keys(const nlohmann::json &obj, std::span<const std::string_view> keys) {
     if (!obj.is_object() || obj.size() != keys.size()) {
         return false;
     }
-    return std::ranges::all_of(
-        keys, [&obj](const std::string_view key) { return obj.contains(std::string(key)); });
+    for (const auto &item : obj.items()) {
+        if (std::ranges::find(keys, std::string_view{item.key()}) == keys.end()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool get_string_field(const nlohmann::json &obj, const char *key, std::string &out) {
@@ -41,15 +47,15 @@ std::chrono::milliseconds timeout_for_kind(const TaskManagerConfig &cfg, ActionK
     using enum ActionKind;
     switch (kind) {
     case PickAndPlace:
-        return std::chrono::milliseconds(cfg.picking_timeout_ms);
+        return cfg.picking_timeout;
     case Transfer:
-        return std::chrono::milliseconds(cfg.transferring_timeout_ms);
+        return cfg.transferring_timeout;
     case Load:
-        return std::chrono::milliseconds(cfg.loading_timeout_ms);
+        return cfg.loading_timeout;
     case NavigateDeliver:
-        return std::chrono::milliseconds(cfg.delivering_timeout_ms);
+        return cfg.delivering_timeout;
     case NavigateReturn:
-        return std::chrono::milliseconds(cfg.returning_timeout_ms);
+        return cfg.returning_timeout;
     case None:
         return 0ms;
     }
@@ -91,15 +97,15 @@ std::string serialize_task_status(const TaskStatusSnapshot &snapshot) {
         {"order_id", snapshot.order_id},
         {"color", snapshot.color},
         {"seq", snapshot.seq},
-        {"state", std::string(to_string(snapshot.state))},
+        {"state", to_string(snapshot.state)},
         {"error_code", snapshot.error_code},
         {"message", snapshot.message},
     };
     return frame.dump();
 }
 
-std::string serialize_error_frame(const std::string &order_id, const std::string &error_code,
-                                  const std::string &message, const std::string &request_id) {
+std::string serialize_error_frame(std::string_view order_id, std::string_view error_code,
+                                  std::string_view message, std::string_view request_id) {
     nlohmann::json frame = {
         {"v", kProtocolVersion},
         {"type", "error"},
@@ -367,7 +373,7 @@ std::vector<FsmEffect> TaskFsm::handle_task_received(const ParsedServerMessage &
         return effects;
     }
 
-    const auto dest_it = config_.destinations.find(std::string(kLoadingStationId));
+    const auto dest_it = config_.destinations.find(kLoadingStationId);
     if (dest_it == config_.destinations.end() || !dest_it->second.valid ||
         dest_it->second.frame_id != "map") {
         effects.push_back(
@@ -378,7 +384,7 @@ std::vector<FsmEffect> TaskFsm::handle_task_received(const ParsedServerMessage &
         return effects;
     }
 
-    begin_returning(now, effects);
+    begin_returning(dest_it->second, now, effects);
     return effects;
 }
 
@@ -414,8 +420,8 @@ std::vector<FsmEffect> TaskFsm::on_vision_sample(const VisionSample &sample,
                                                  std::chrono::steady_clock::time_point now) {
     std::vector<FsmEffect> effects;
 
-    if (sample.stamp_ns > 0) {
-        if (has_last_vision_stamp_ && sample.stamp_ns < last_vision_stamp_ns_) {
+    if (sample.stamp > 0ns) {
+        if (last_vision_stamp_ && sample.stamp < *last_vision_stamp_) {
             log_error("역순 Vision 표본 무시", effects);
             if (state_ == TaskState::WaitDock) {
                 dock_stable_since_.reset();
@@ -424,8 +430,7 @@ std::vector<FsmEffect> TaskFsm::on_vision_sample(const VisionSample &sample,
             }
             return effects;
         }
-        has_last_vision_stamp_ = true;
-        last_vision_stamp_ns_ = sample.stamp_ns;
+        last_vision_stamp_ = sample.stamp;
     }
 
     latest_vision_ = sample;
@@ -746,26 +751,24 @@ bool TaskFsm::is_vision_fresh_and_ordered(const VisionSample &sample,
                  config_.vision_frame_id + ")과 다릅니다.";
         return false;
     }
-    if (sample.stamp_ns <= 0) {
+    if (sample.stamp <= 0ns) {
         reason = "Vision 촬영 시각이 유효하지 않습니다.";
         return false;
     }
-    if (sample.ros_now_ns > 0) {
-        const std::int64_t ros_age_ns = sample.ros_now_ns - sample.stamp_ns;
-        const std::int64_t max_age_ns = config_.vision_max_age_ms * 1000000LL;
-        const std::int64_t max_future_ns = config_.vision_max_future_skew_ms * 1000000LL;
-        if (ros_age_ns > max_age_ns) {
+    if (sample.ros_now > 0ns) {
+        // chrono durations compare across units, so no hand-written ns scaling can overflow.
+        const auto ros_age = sample.ros_now - sample.stamp;
+        if (ros_age > config_.vision_max_age) {
             reason = "Vision 촬영 시각이 허용 경과 시간을 초과했습니다.";
             return false;
         }
-        if (ros_age_ns < -max_future_ns) {
+        if (-ros_age > config_.vision_max_future_skew) {
             reason = "Vision 촬영 시각이 미래 시각입니다.";
             return false;
         }
     }
-    const auto steady_age =
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - sample.received_at);
-    if (steady_age.count() < 0 || steady_age.count() > config_.vision_max_age_ms) {
+    const auto steady_age = now - sample.received_at;
+    if (steady_age < 0ms || steady_age > config_.vision_max_age) {
         reason = "Vision 수신 후 단조 시계 경과 시간이 초과되었습니다.";
         return false;
     }
@@ -803,9 +806,7 @@ void TaskFsm::evaluate_wait_dock(std::chrono::steady_clock::time_point now,
         dock_stable_since_ = now;
     }
 
-    const auto hold_elapsed =
-        std::chrono::duration_cast<std::chrono::milliseconds>(now - *dock_stable_since_);
-    if (hold_elapsed.count() >= config_.dock_hold_ms) {
+    if (now - *dock_stable_since_ >= config_.dock_hold) {
         if (ws_connected_ && ws_synced_) {
             begin_loading(now, effects);
         } else {
@@ -888,12 +889,13 @@ void TaskFsm::begin_picking(std::chrono::steady_clock::time_point now,
         .attempt_id = attempt_id,
         .accepted = false,
         .goal_uuid = "",
-        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .accept_deadline = now + config_.action_accept_timeout,
         .stage_deadline = now + timeout_for_kind(config_, ActionKind::PickAndPlace),
     };
 
     emit_status(effects);
-    effects.push_back(SendPickAndPlaceGoalEffect{.attempt_id = attempt_id, .order = *active_order_});
+    effects.push_back(
+        SendPickAndPlaceGoalEffect{.attempt_id = attempt_id, .order = *active_order_});
     log_info("PICKING 시작: order=" + active_order_->order_id + " color=" + active_order_->color +
                  " attempt=" + std::to_string(attempt_id),
              effects);
@@ -916,7 +918,7 @@ void TaskFsm::begin_transferring(std::chrono::steady_clock::time_point now,
         .attempt_id = attempt_id,
         .accepted = false,
         .goal_uuid = "",
-        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .accept_deadline = now + config_.action_accept_timeout,
         .stage_deadline = now + timeout_for_kind(config_, ActionKind::Transfer),
     };
 
@@ -932,7 +934,7 @@ void TaskFsm::begin_wait_dock(std::chrono::steady_clock::time_point now,
     state_ = TaskState::WaitDock;
     seq_ = 3;
     stage_started_at_ = now;
-    wait_dock_deadline_ = now + std::chrono::milliseconds(config_.wait_dock_timeout_ms);
+    wait_dock_deadline_ = now + config_.wait_dock_timeout;
     latest_vision_.reset();
     dock_stable_since_.reset();
     seen_vision_in_wait_dock_ = false;
@@ -958,7 +960,7 @@ void TaskFsm::begin_loading(std::chrono::steady_clock::time_point now,
         .attempt_id = attempt_id,
         .accepted = false,
         .goal_uuid = "",
-        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .accept_deadline = now + config_.action_accept_timeout,
         .stage_deadline = now + timeout_for_kind(config_, ActionKind::Load),
     };
 
@@ -989,7 +991,7 @@ void TaskFsm::begin_delivering(std::chrono::steady_clock::time_point now,
         .attempt_id = attempt_id,
         .accepted = false,
         .goal_uuid = "",
-        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .accept_deadline = now + config_.action_accept_timeout,
         .stage_deadline = now + timeout_for_kind(config_, ActionKind::NavigateDeliver),
     };
 
@@ -1015,9 +1017,9 @@ void TaskFsm::enter_wait_receipt(std::chrono::steady_clock::time_point now,
     log_info("WAIT_RECEIPT 진입(수령 확인 대기): order=" + active_order_->order_id, effects);
 }
 
-void TaskFsm::begin_returning(std::chrono::steady_clock::time_point now,
+void TaskFsm::begin_returning(const DestinationPose &loading_station,
+                              std::chrono::steady_clock::time_point now,
                               std::vector<FsmEffect> &effects) {
-    const auto dest_it = config_.destinations.find(std::string(kLoadingStationId));
     state_ = TaskState::Returning;
     seq_ = 7;
     stage_started_at_ = now;
@@ -1028,7 +1030,7 @@ void TaskFsm::begin_returning(std::chrono::steady_clock::time_point now,
         .attempt_id = attempt_id,
         .accepted = false,
         .goal_uuid = "",
-        .accept_deadline = now + std::chrono::milliseconds(config_.action_accept_timeout_ms),
+        .accept_deadline = now + config_.action_accept_timeout,
         .stage_deadline = now + timeout_for_kind(config_, ActionKind::NavigateReturn),
     };
 
@@ -1037,7 +1039,7 @@ void TaskFsm::begin_returning(std::chrono::steady_clock::time_point now,
                                              .attempt_id = attempt_id,
                                              .order = *active_order_,
                                              .destination_id = std::string(kLoadingStationId),
-                                             .pose = dest_it->second});
+                                             .pose = loading_station});
     log_info("RETURNING 시작: order=" + active_order_->order_id, effects);
 }
 
@@ -1083,9 +1085,7 @@ void TaskFsm::enter_error(std::string_view error_code, const std::string &messag
 void TaskFsm::reset_to_idle(std::chrono::steady_clock::time_point now,
                             std::vector<FsmEffect> &effects) {
     const std::string finished_id = active_order_ ? active_order_->order_id : "";
-    if (!finished_id.empty()) {
-        terminated_orders_.insert(finished_id);
-    }
+    remember_terminated_order(finished_id);
     const auto total_ms = elapsed_ms(now);
     active_order_.reset();
     active_action_.reset();
@@ -1107,12 +1107,24 @@ void TaskFsm::emit_status(std::vector<FsmEffect> &effects) const {
     effects.push_back(PublishRosStatusEffect{.snapshot = snap});
 }
 
-void TaskFsm::log_info(const std::string &msg, std::vector<FsmEffect> &effects) const {
-    effects.push_back(LogEventEffect{.is_error = false, .message = msg});
+void TaskFsm::log_info(std::string msg, std::vector<FsmEffect> &effects) const {
+    effects.push_back(LogEventEffect{.is_error = false, .message = std::move(msg)});
 }
 
-void TaskFsm::log_error(const std::string &msg, std::vector<FsmEffect> &effects) const {
-    effects.push_back(LogEventEffect{.is_error = true, .message = msg});
+void TaskFsm::log_error(std::string msg, std::vector<FsmEffect> &effects) const {
+    effects.push_back(LogEventEffect{.is_error = true, .message = std::move(msg)});
+}
+
+// Bounded history: a long-running node must not grow memory with every completed order.
+void TaskFsm::remember_terminated_order(const std::string &order_id) {
+    if (order_id.empty() || !terminated_orders_.insert(order_id).second) {
+        return;
+    }
+    terminated_order_history_.push_back(order_id);
+    while (terminated_order_history_.size() > kMaxTerminatedOrderHistory) {
+        terminated_orders_.erase(terminated_order_history_.front());
+        terminated_order_history_.pop_front();
+    }
 }
 
 std::int64_t TaskFsm::elapsed_ms(std::chrono::steady_clock::time_point now) const {
@@ -1137,7 +1149,7 @@ bool TaskFsm::validate_start_preconditions(const std::string &kiosk_id, std::str
         reason = "목적지 좌표(" + kiosk_id + ")가 유효하게 설정되지 않았습니다.";
         return false;
     }
-    const auto load_it = config_.destinations.find(std::string(kLoadingStationId));
+    const auto load_it = config_.destinations.find(kLoadingStationId);
     if (load_it == config_.destinations.end() || !load_it->second.valid ||
         load_it->second.frame_id != "map") {
         reason = "적재 지점(LOADING_STATION) 좌표가 유효하게 설정되지 않았습니다.";

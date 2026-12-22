@@ -11,6 +11,11 @@ find_package(nlohmann_json REQUIRED)
 find_package(Boost REQUIRED)
 find_package(Threads REQUIRED)
 
+# Warning set for first-party code. Boost and nlohmann headers come from system include paths,
+# so their internals do not trigger these diagnostics.
+set(LTM_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wconversion
+    -Wsign-conversion)
+
 add_library(logistics_task_manager_core
     src/task_fsm.cpp
     src/websocket_client.cpp
@@ -20,7 +25,7 @@ set_target_properties(logistics_task_manager_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(logistics_task_manager_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
-target_compile_options(logistics_task_manager_core PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(logistics_task_manager_core PRIVATE ${LTM_WARNINGS})
 target_link_libraries(logistics_task_manager_core PUBLIC
     nlohmann_json::nlohmann_json
     Boost::headers
@@ -31,9 +36,8 @@ add_executable(task_manager
     src/main.cpp
     src/task_manager.cpp
 )
-target_compile_features(task_manager PRIVATE cxx_std_20)
-set_target_properties(task_manager PROPERTIES CXX_EXTENSIONS OFF)
-target_compile_options(task_manager PRIVATE -Wall -Wextra -Wpedantic)
+# cxx_std_20 and CXX_EXTENSIONS OFF propagate from logistics_task_manager_core (PUBLIC).
+target_compile_options(task_manager PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 target_link_libraries(task_manager
     logistics_task_manager_core
 )
@@ -55,16 +59,12 @@ if(BUILD_TESTING)
 
     ament_add_gtest(test_task_fsm test/test_task_fsm.cpp)
     if(TARGET test_task_fsm)
-        target_compile_features(test_task_fsm PRIVATE cxx_std_20)
-        set_target_properties(test_task_fsm PROPERTIES CXX_EXTENSIONS OFF)
         target_compile_options(test_task_fsm PRIVATE -Wall -Wextra -Wpedantic)
         target_link_libraries(test_task_fsm logistics_task_manager_core)
     endif()
 
     ament_add_gtest(test_websocket_client test/test_websocket_client.cpp)
     if(TARGET test_websocket_client)
-        target_compile_features(test_websocket_client PRIVATE cxx_std_20)
-        set_target_properties(test_websocket_client PROPERTIES CXX_EXTENSIONS OFF)
         target_compile_options(test_websocket_client PRIVATE -Wall -Wextra -Wpedantic)
         target_link_libraries(test_websocket_client logistics_task_manager_core)
     endif()

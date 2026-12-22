@@ -113,3 +113,15 @@
 - **설계·고도화 가이드 PDF**: `docs/architecture/task-manager-guide.pdf`(v1.1 · 8페이지)에 시스템 구성 다이어그램, FSM 상태 전이도, 정상 주문·예외·안전·재연결 순서도, 파일·`FsmEffect`·파라미터 설명, 추후 고도화 포인트 및 코드 검수 수정 내역을 정리하고 전 페이지 이미지 검수를 완료했다.
 - **코드 검수 결함 수정 및 재검증**: `std::stop_source` 단일화(Data Race 제거), `async_write` 완료 후 `async_close` 직렬화(`closing_`), `begin_returning` 인자 전달, Action 콜백 `shutdown_done_` 가드·POSIX `sigaction`, `std::chrono::milliseconds`/`nanoseconds` 타입화 및 `read_duration_ms()` 클램핑, `terminated_orders_` 1024건 상한, 투명 조회 `std::less<>`·무할당 키 검사·`package.xml` 의존성(`nlohmann-json-dev`, `boost`, `launch`, `launch_ros`) 및 엄격 경고(`-Wshadow -Wnon-virtual-dtor -Wconversion -Wsign-conversion`)·전 파일 100컬럼 준수를 반영했다. 재빌드(경고 0건) 및 `colcon test` 결과 `test_task_fsm` 9/9, `test_websocket_client` 4/4(총 CTest 2 + GTest 13 = 15건 0실패) 통과.
 - **미검증 범위 및 다음 행동**: `logistics_mock`·주문 서버와의 ROS 2 E2E 연동, Nav2 실주행, 실물 장비 연동은 미실행 상태다. 다음 단계로 `logistics_mock` 구현 및 서버↔Task Manager↔Mock E2E 연동 시험을 제안한다.
+
+## 2026-12-22 · 모의 장비(logistics_mock) 구현 및 풀스택 E2E 검증
+
+- **브랜치·기준**: `feat/task-manager`(`56b45f3`)에서 `feat/mock` 분기 (병합 순서: `docs/mvp-requirements` 또는 `feat/task-manager` → `feat/mock` → `main`).
+- **요구사항 ID**: `SIM-001`, `SYS-001`, `SYS-003`, `SYS-004`, `SYS-005`, `TM-001 ~ TM-008` (모의 E2E).
+- **변경 파일**: `ros2_ws/src/logistics_mock/` (`package.xml`, `setup.py`, `README.md`, `logistics_mock/{simulator.py,node.py}`, `config/{mock_equipment.yaml,mock_task_manager.yaml}`, `launch/mock_system.launch.py`, `test/test_simulator.py`), `tests/integration/e2e_mock_pipeline.test.js`, `docs/development/handoff.md`.
+- **결정 사항**: 순수 상태 머신 `MockSimulator`와 `MultiThreadedExecutor` 기반 `MockEquipmentNode`를 분리하고 Action Server 4종(`/logistics/so_arm/pick_and_place`, `/logistics/conveyor/transfer`, `/logistics/dobot/load`, `/navigate_to_pose`)과 `/logistics/vision/status` 퍼블리셔 및 장애 시나리오 6종(`normal`, `pick_arm_not_clear`, `dock_loss_during_load`, `pick_reject`, `vision_wrong_color`, `pick_timeout`)을 구현했다.
+- **검증 결과 (빌드/단위/풀스택 모의 E2E)**:
+  - `bash scripts/setup/build.sh logistics_mock` 성공.
+  - `PYTHONNOUSERSITE=1 PYTHONPATH=ros2_ws/src/logistics_mock python3 -m pytest -v ros2_ws/src/logistics_mock/test/test_simulator.py`: 3/3 통과.
+  - `ROS_DOMAIN_ID=87 node --test tests/integration/e2e_mock_pipeline.test.js`: 실제 Node.js 주문 서버 + C++20 `task_manager` + Python `mock_equipment` 3건 모두 통과 (`normal` 2건 FIFO 완주·SQLite 재고 차감, `dock_loss_during_load` Load 취소+`DOCK_INVALID`+후속 차단, `pick_arm_not_clear` `RESULT_UNKNOWN` 차단).
+- **미검증 범위 및 다음 행동**: 실물 장비(SO-ARM101, 컨베이어, Dobot, TurtleBot3/Nav2, RGB-D), 라즈베리파이 7인치 터치 실기 연동, 현장 실측값(`config/`) 확정은 미완료 상태다. 다음 단계로 로컬 브랜치 정리·`main` 병합 또는 팀원과 실물 장비 인터페이스·담당 확인을 진행한다.

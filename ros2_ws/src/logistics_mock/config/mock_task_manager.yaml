@@ -1,0 +1,43 @@
+# 모의(MOCK) 검증 전용 Task Manager 파라미터. 실물 장비 구동에 사용하지 않는다.
+task_manager:
+  ros__parameters:
+    execution_mode: "MOCK"
+    ws_url: "ws://127.0.0.1:8080/ws/task"
+    reconnect_interval_ms: 500
+    tick_interval_ms: 25
+    action_accept_timeout_ms: 3000
+    picking_timeout_ms: 30000
+    transferring_timeout_ms: 15000
+    wait_dock_timeout_ms: 20000
+    loading_timeout_ms: 30000
+    delivering_timeout_ms: 120000
+    returning_timeout_ms: 120000
+    vision_frame_id: "workcell"
+    vision_max_age_ms: 500
+    vision_max_future_skew_ms: 100
+    dock_hold_ms: 300
+    require_block_position_valid: false
+    destination_ids:
+      - "KIOSK_A"
+      - "LOADING_STATION"
+    destinations:
+      KIOSK_A:
+        frame_id: "map"
+        x: 2.0
+        y: 1.0
+        z: 0.0
+        qx: 0.0
+        qy: 0.0
+        qz: 0.0
+        qw: 1.0
+        valid: true
+      LOADING_STATION:
+        frame_id: "map"
+        x: 0.0
+        y: 0.0
+        z: 0.0
+        qx: 0.0
+        qy: 0.0
+        qz: 0.0
+        qw: 1.0
+        valid: true

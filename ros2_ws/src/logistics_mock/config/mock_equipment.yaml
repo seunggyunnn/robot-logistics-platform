@@ -1,0 +1,14 @@
+logistics_mock:
+  ros__parameters:
+    scenario: "normal"
+    vision_rate_hz: 10.0
+    vision_frame_id: "workcell"
+    pick_duration_sec: 0.3
+    transfer_duration_sec: 0.3
+    load_duration_sec: 0.3
+    deliver_duration_sec: 0.4
+    return_duration_sec: 0.4
+    timeout_wait_sec: 35.0
+    loading_station_x: 0.0
+    loading_station_y: 0.0
+    dock_tolerance_m: 0.25

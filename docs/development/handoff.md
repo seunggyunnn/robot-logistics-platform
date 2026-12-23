@@ -150,3 +150,12 @@
 - **결정 사항**: 기존 URDF 모델에 24 mm 색상 블록 3개, 적재함 및 120×300 mm 정지 벨트를 배치했다. 가상 mm/degree 설정과 URDF 순기구학에서 각 색상의 집기 및 컨베이어 투입 자세를 산출한다. 지정 블록과 TCP 자세를 대조한 뒤 부모 프레임 부착, 운반, 해제 및 팔 복귀를 수행한다. 벨트 점유 시 다음 집기를 차단한다.
 - **검증 결과 (SIM)**: RoboDK 6.2.6에서 작업 셀 파일 생성·저장·재개방 후 RED·GREEN·BLUE 각 1회 집기, 50 mm 상승, 운반, 투입 및 지정 초기 자세 복귀 검사 모두 통과. 선택하지 않은 두 블록의 위치 및 부모 프레임 유지, 부착·해제 순간 위치 불변, 벨트 점유 차단 검사 3회 통과. 팔 형상 AABB와 벨트의 Y축 이격 최소 22.97 mm(가상 기준 5 mm). RED와 GREEN 애니메이션 재실행 성공. 미지원 색상 YELLOW 실행 전 거절, Python 구문, JSON 파싱 검사 통과. 증거는 [초기 배치](../experiments/so101-pick-place-initial.png), [GREEN 집기](../experiments/so101-pick-place-green-grasp.png), [RED 완료](../experiments/so101-pick-place-red-completed.png).
 - **미검증 범위 및 다음 행동**: 실제 그립 접촉·힘, 이동 경로 전체 충돌, 벨트 이송·정지, Dobot 적재, ROS 2 연동 및 실물은 미검증이다. SIM-002의 다음 단계는 컨베이어 이송 및 Dobot 픽업 영역 연동이다.
+
+## 2026-12-23 · 컨베이어 이송 및 Dobot의 Waffle 적재 연동 (SIM-002)
+
+- **브랜치·기준**: `feat/robodk-simulation`의 `3e2ad55`에서 연속 개발. 기존 SO101 Follower 및 Pick and Place 장면은 유지했다.
+- **요구사항 ID**: `SIM-002` 가상 전체 적재 공정, `SYS-003` 시뮬레이션 모드. ROS 장비 코드 및 공통 규격 변경 없음.
+- **변경 파일**: `simulation/robodk/config/loading_cell.json`, `simulation/robodk/scripts/{loading_cell.py,so101_pick_place.py}`, `simulation/robodk/stations/logistics_loading_cell.rdk`, `simulation/robodk/models/turtlebot/`의 Waffle URDF·4개 STL·라이선스, `simulation/robodk/README.md`, `docs/experiments/robodk-loading-*.png`.
+- **결정 사항**: RoboDK 공식 Dobot Magician 4축 모델과 ROBOTIS Waffle 형상(원본 커밋 `90a68bd2e3c61c12966779da89d8eeaec82730e9`) 사용. 가상 190 mm 벨트 이송, 32 mm 흡착 도구, 고정 도킹 및 적재함 구성. Dobot의 직선 운반 중 도달 불가 자세를 발견하여 높은 회전 경로로 변경했고 네이티브 역기구학과 관절 한계로 모든 경유점을 확인했다. 실측 좌표는 적용하지 않았다.
+- **검증 결과 (SIM)**: RoboDK 6.2.6에서 통합 작업 셀 생성·저장·재개방 성공, RED·GREEN·BLUE 각 1건의 SO-ARM 투입→벨트 이송·정지→Dobot 부착·운반·해제→팔 복귀 통과. 세 색상 모의 벨트 이동 중 적재 차단 및 터틀봇 10 mm 정렬 이탈 차단 검사 통과. 비대상 두 블록 위치 유지, 적재 후 벨트 표지 위치 유지, 적재함 블록 자세 유지, SO-ARM 형상과 벨트 Y축 이격 22.97 mm, Dobot TCP와 적재점 수평 이격 179.5 mm 확인. RED 전체 애니메이션 재실행 통과. [초기 장면](../experiments/robodk-loading-initial.png), [컨베이어 도착](../experiments/robodk-loading-conveyor.png), [Dobot 운반](../experiments/robodk-loading-dobot-carry.png), [적재 완료](../experiments/robodk-loading-complete.png).
+- **미검증 범위 및 다음 행동**: SIM-002 완료 조건의 가상 공정 순서를 재현했다. Dobot TCP 이격은 팔 전체 충돌 검증과 구분한다. 실제 장비 접촉력·센서·정렬 및 ROS 통신 검증은 미실행. 다음 단계는 SIM-003의 가상 터틀봇 배송·수령 대기·복귀다.

@@ -104,6 +104,79 @@ python3 simulation/robodk/scripts/so101_pick_place.py build --output /tmp/so101_
 - RoboDK 6.2.6에서 저장된 작업 셀 재개방 및 세 색상 검증 통과.
   초기 자세에서 팔 시각 형상 전체의 보수적 AABB와 컨베이어 영역의
   Y축 간격은 22.97 mm이며, 가상 제한값 5 mm 이상을 확인했다.
-- 컨베이어 이송, Dobot 적재, 전체 동작 중 충돌 검사, 동역학 및 ROS 2 Action
-  연동은 후속 작업이다. 실제 물품 집기 성능과 ARM-001~004의 실물 완료
-  조건은 검증하지 않았다.
+- 컨베이어 이송과 Dobot 적재는 아래 작업 셀에서 연속 구현한다. 전체 동작 중
+  충돌 검사, 동역학, ROS 2 Action 연동 및 실물은 이 단계에서 검증하지 않았다.
+
+## 컨베이어 이송과 Dobot 적재 (SIM-002)
+
+[통합 적재 장면](stations/logistics_loading_cell.rdk)에 SO-ARM101, 컨베이어,
+Dobot Magician, 정차된 TurtleBot3 Waffle과 적재함이 배치되어 있다.
+[가상 설정](config/loading_cell.json)의 장비 위치와 치수는 시뮬레이션 전용이다.
+
+1. SO-ARM101이 요청 색상 블록을 벨트에 투입하고 복귀한다.
+2. 벨트와 블록을 190 mm 이송한 뒤 픽업 지점에서 가상 정지 상태를 확인한다.
+3. 벨트 정지, 요청 색상의 픽업 위치, 가상 터틀봇 도킹 자세를 확인한다.
+4. Dobot의 4개 관절로 역기구학을 계산해 흡착 도구를 블록 윗면에 접근시킨다.
+5. 블록을 도구에 부착한 뒤 높이를 확보하고 로봇 중심을 따라 회전 이동한다.
+6. Waffle 적재함에 블록을 해제하고 Dobot을 초기 자세로 복귀시킨다.
+
+가상 벨트는 프레임 위치 및 정지 상태로 판정한다. Dobot 적재는 형상의
+부착·해제로 모사한다. 모든 Dobot 경유 자세의 역기구학과 관절 한계를
+확인하고, 적재 중에도 가상 정차·정렬 조건을 다시 검사한다.
+
+### 모델 출처
+
+- [RoboDK 공식 Dobot Magician](https://robodk.com/robot/Dobot/Magician) 모델을
+  사용한다. 원본 `.robot` 파일은 별도로 다운로드하고 완성 장면에 포함했다.
+  흡착 도구의 기하는 가상 32 mm 도구로 스크립트에서 생성한다.
+- [ROBOTIS turtlebot3](https://github.com/ROBOTIS-GIT/turtlebot3/tree/90a68bd2e3c61c12966779da89d8eeaec82730e9/turtlebot3_description)
+  커밋 `90a68bd2e3c61c12966779da89d8eeaec82730e9`에서 Waffle URDF,
+  베이스, 좌우 바퀴, LiDAR STL을 가져왔다. [Apache 2.0 라이선스](models/turtlebot/LICENSE)를
+  보존했다. 카메라 형상은 가져오지 않았다. 적재함 형상과 위치는 가상 설정이다.
+
+### 실행
+
+RoboDK에서 `stations/logistics_loading_cell.rdk`를 연다.
+Simulation 모드에서 저장소 루트 기준 다음 명령으로 한 색상의 장면을 실행한다.
+
+```bash
+export PYTHONPATH="$HOME/RoboDK/Python${PYTHONPATH:+:$PYTHONPATH}"
+python3 simulation/robodk/scripts/loading_cell.py run RED
+```
+
+`GREEN`과 `BLUE`를 선택할 수 있다. 반복 시 `reset`을 실행하면 가상
+블록·벨트·로봇팔·도킹 프레임을 초기화한다. `verify`는 세 색상 순서로
+각각 독립 시험을 실시한다.
+
+```bash
+python3 simulation/robodk/scripts/loading_cell.py reset
+python3 simulation/robodk/scripts/loading_cell.py verify
+```
+
+장면을 재생성하려면 기존 적재 작업 셀을 닫고 원본 Dobot 모델을 다운로드한
+뒤 별도의 파일 이름을 지정한다.
+
+```bash
+curl -fL https://cdn.robodk.com/downloads-library/library-robots/Dobot-Magician.robot -o /tmp/Dobot-Magician.robot
+python3 simulation/robodk/scripts/loading_cell.py build --robot-file /tmp/Dobot-Magician.robot --output /tmp/logistics_loading_test.rdk
+```
+
+검증에 사용한 Dobot 모델 SHA-256은
+`5def5f29f54641560292c90ea74ec8de61dae24470ec92d67d2562b939916347`이다.
+
+### 검증 결과 (SIM)
+
+RoboDK 6.2.6에서 장면 저장·재개방 후 RED·GREEN·BLUE 각각에 대해 SO-ARM
+투입, 190 mm 이송·정지, Dobot 집기·운반·적재 및 초기 자세 복귀를 검사해
+통과했다. 이동 중인 벨트와 10 mm 이탈한 도킹 자세에서 적재를 거절했다.
+다른 색상은 초기 위치를 유지했으며, 적재 후 벨트가 정지 상태인 것과
+블록의 적재함 자세 유지 및 Dobot TCP와 적재 지점의 179.5 mm 수평 이격을
+확인했다. RED 전체 애니메이션도 재현했다.
+
+- [초기 배치](../../docs/experiments/robodk-loading-initial.png)
+- [컨베이어 도착](../../docs/experiments/robodk-loading-conveyor.png)
+- [Dobot 운반](../../docs/experiments/robodk-loading-dobot-carry.png)
+- [Waffle 적재 완료](../../docs/experiments/robodk-loading-complete.png)
+
+물류 셀은 가상 물품 이동과 적재를 재현한다. 터틀봇 주행, ROS 2 Action
+연동, 실제 비전 판정, 접촉력, 전체 경로 충돌 및 실물 동작 검증은 후속 범위다.

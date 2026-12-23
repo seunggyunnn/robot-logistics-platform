@@ -67,6 +67,9 @@ def mesh_bounds_mm(path):
 
 
 class PickPlaceWorkcell:
+    station_name = STATION_NAME
+    station_path = STATION_PATH
+
     def __init__(self, rdk):
         self.rdk = rdk
         self.config = json.loads(CONFIG_PATH.read_text())
@@ -113,9 +116,9 @@ class PickPlaceWorkcell:
     def build(self, output):
         if output.exists():
             raise FileExistsError(f"Station already exists: {output}")
-        if any(station.Name() == STATION_NAME for station in self.rdk.getOpenStations()):
-            raise RuntimeError(f"Close the existing {STATION_NAME} station before rebuilding")
-        station = self.rdk.AddStation(STATION_NAME)
+        if any(station.Name() == self.station_name for station in self.rdk.getOpenStations()):
+            raise RuntimeError(f"Close the existing {self.station_name} station before rebuilding")
+        station = self.rdk.AddStation(self.station_name)
         self.rdk.setActiveStation(station)
         self.rdk.Render(False)
         try:
@@ -196,8 +199,8 @@ class PickPlaceWorkcell:
             )
 
     def connect(self):
-        if self.rdk.ActiveStation().Name() != STATION_NAME:
-            raise RuntimeError(f"Open {STATION_PATH.name} in RoboDK first")
+        if self.rdk.ActiveStation().Name() != self.station_name:
+            raise RuntimeError(f"Open {self.station_path.name} in RoboDK first")
         self.arm.connect_frames()
         frames = {item.Name(): item for item in self.rdk.ItemList(ITEM_TYPE_FRAME)}
         objects = {item.Name(): item for item in self.rdk.ItemList(ITEM_TYPE_OBJECT)}

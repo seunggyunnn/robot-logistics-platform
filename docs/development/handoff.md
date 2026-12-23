@@ -159,3 +159,12 @@
 - **결정 사항**: RoboDK 공식 Dobot Magician 4축 모델과 ROBOTIS Waffle 형상(원본 커밋 `90a68bd2e3c61c12966779da89d8eeaec82730e9`) 사용. 가상 190 mm 벨트 이송, 32 mm 흡착 도구, 고정 도킹 및 적재함 구성. Dobot의 직선 운반 중 도달 불가 자세를 발견하여 높은 회전 경로로 변경했고 네이티브 역기구학과 관절 한계로 모든 경유점을 확인했다. 실측 좌표는 적용하지 않았다.
 - **검증 결과 (SIM)**: RoboDK 6.2.6에서 통합 작업 셀 생성·저장·재개방 성공, RED·GREEN·BLUE 각 1건의 SO-ARM 투입→벨트 이송·정지→Dobot 부착·운반·해제→팔 복귀 통과. 세 색상 모의 벨트 이동 중 적재 차단 및 터틀봇 10 mm 정렬 이탈 차단 검사 통과. 비대상 두 블록 위치 유지, 적재 후 벨트 표지 위치 유지, 적재함 블록 자세 유지, SO-ARM 형상과 벨트 Y축 이격 22.97 mm, Dobot TCP와 적재점 수평 이격 179.5 mm 확인. RED 전체 애니메이션 재실행 통과. [초기 장면](../experiments/robodk-loading-initial.png), [컨베이어 도착](../experiments/robodk-loading-conveyor.png), [Dobot 운반](../experiments/robodk-loading-dobot-carry.png), [적재 완료](../experiments/robodk-loading-complete.png).
 - **미검증 범위 및 다음 행동**: SIM-002 완료 조건의 가상 공정 순서를 재현했다. Dobot TCP 이격은 팔 전체 충돌 검증과 구분한다. 실제 장비 접촉력·센서·정렬 및 ROS 통신 검증은 미실행. 다음 단계는 SIM-003의 가상 터틀봇 배송·수령 대기·복귀다.
+
+## 2026-12-23 · TurtleBot3 가상 배송, 수령 대기 및 복귀 (SIM-003)
+
+- **브랜치·기준**: `feat/robodk-simulation`의 `922e421`에서 연속 개발. 기존 적재 셀 및 이전 장면 파일 유지.
+- **요구사항 ID**: `SIM-003` (가상 배송·수령·복귀), `SYS-003`, `SYS-005` (SIM 주문 추적). NAV 및 실제 장비 패키지와 공통 규격 변경 없음.
+- **변경 파일**: `simulation/robodk/config/delivery_cell.json`, `simulation/robodk/scripts/delivery_cell.py`, `simulation/robodk/stations/logistics_delivery_cell.rdk`, `simulation/robodk/README.md`, `docs/experiments/robodk-delivery-*.png`, `docs/experiments/robodk-delivery-green-history.json`.
+- **결정 사항**: 가상 키오스크 A와 수령함, 고정 경로를 배치. 적재 지점 (-100, -705, -90°)과 배송점 (620, -1500, -90°) 사이 편도 1,515 mm 경로를 직진·제자리 회전 및 역방향 주행으로 모사한다. Waffle과 좌우 바퀴, 적재 블록의 위치를 연동하며 가상 점유 영역 이탈을 막는다. 한 장면의 주문 및 상태를 역직렬화 가능한 JSON 파라미터로 저장해 별도 배송·수령 명령 사이에 WAIT_RECEIPT를 유지한다. 주문 ID 일치 전 수령·복귀를 차단하며 CLI 잠금으로 동시 변경을 막는다.
+- **검증 결과 (SIM)**: RoboDK 6.2.6에서 배송 셀 생성, 저장·재개방 후 RED 및 BLUE 독립 배송·복귀 성공. 왕복 각 57개 경로 표본 검사, 바퀴 회전 및 복귀 자세 원상 복원, 적재 블록 유지. 도착 전 수령, 타 주문 수령, 중복 수령·배정, 동시 CLI 실행 거절 통과. 가상 장비·키오스크 구역 침범 및 바닥 이탈 경로 거절, Python 구문 및 JSON 검사 통과. GREEN의 별도 `dispatch` 및 `receive` 애니메이션도 성공하고 잘못된 수령 요청 전후 상태 JSON 일치 확인. 증거는 [초기 배치](../experiments/robodk-delivery-initial.png), [수령 대기](../experiments/robodk-delivery-wait.png), [복귀 완료](../experiments/robodk-delivery-complete.png), [GREEN 주문 위치·상태 이력](../experiments/robodk-delivery-green-history.json).
+- **미검증 범위 및 다음 행동**: SIM-003의 완료 조건을 가상 장면에서 충족했다. 실제 Nav2, 지도, LiDAR, 동역학 및 전체 충돌·실물 시험은 미실행이다. 다음 단계는 SIM-004의 공통 ROS 2 Action과 기존 Task Manager·주문 서버를 연동한 전체 주문 검증이다.

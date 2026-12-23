@@ -1,0 +1,31 @@
+{
+  "mode": "SIM",
+  "floor_override": {
+    "center_xy_mm": [375, -850],
+    "size_xy_mm": [1650, 2300]
+  },
+  "route_xy_yaw_mm_deg": [
+    [-100, -1120, -90],
+    [-100, -1120, 0],
+    [620, -1120, 0],
+    [620, -1120, -90],
+    [620, -1500, -90]
+  ],
+  "wheel_radius_mm": 33,
+  "wheel_track_mm": 288,
+  "vehicle_footprint_xxyy_mm": [-200, 80, -155, 155],
+  "loading_exclusion_y_mm": -480,
+  "linear_step_mm": 40,
+  "turn_step_deg": 10,
+  "step_delay_s": 0.035,
+  "kiosk": {
+    "id": "KIOSK_A",
+    "cabinet_center_xy_mm": [620, -1750],
+    "cabinet_size_mm": [180, 130, 180],
+    "panel_center_xyz_mm": [620, -1710, 300],
+    "panel_size_mm": [150, 28, 240],
+    "receipt_center_xyz_mm": [620, -1650, 200],
+    "receipt_tray_size_mm": [150, 120, 8],
+    "reserved_xyxy_mm": [530, -1815, 710, -1590]
+  }
+}

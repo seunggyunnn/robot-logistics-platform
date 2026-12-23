@@ -1,14 +1,14 @@
 {
   "mode": "SIM",
   "table_override": {
-    "center_xy_mm": [80, -290],
-    "size_xy_mm": [780, 1120]
+    "center_xy_mm": [0, -290],
+    "size_xy_mm": [900, 1120]
   },
   "conveyor_transfer_mm": 190,
   "conveyor_steps": 38,
   "dobot": {
-    "base_xyz_mm": [-100, -300, -2.4],
-    "base_yaw_deg": -45,
+    "base_xyz_mm": [124, -540, -2.4],
+    "base_yaw_deg": 135,
     "tool_length_mm": 32,
     "cup_radius_mm": 10,
     "transit_tcp_z_mm": 190,
@@ -16,8 +16,8 @@
     "tray_tcp_clearance_mm": 60
   },
   "waffle": {
-    "dock_xyz_mm": [-100, -705, -2.4],
-    "dock_yaw_deg": -90,
+    "dock_xyz_mm": [-245, -540, -2.4],
+    "dock_yaw_deg": 180,
     "tray_center_xy_mm": [-155, 0],
     "tray_surface_z_mm": 129.4,
     "tray_size_mm": [72, 72, 6]

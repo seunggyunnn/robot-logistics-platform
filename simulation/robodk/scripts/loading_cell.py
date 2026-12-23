@@ -105,6 +105,8 @@ class LoadingWorkcell(PickPlaceWorkcell):
         self.pickup.setPose(self.conveyor.PoseAbs().inv() * pickup_pose)
         assert_pose(self.pickup.PoseAbs(), pickup_pose, "pickup zone setup")
         self.plan_load(self.pickup.PoseAbs())
+        # Match the overhead reference photographs: screen right is world -X.
+        self.rdk.setViewPose(robomath.rotx(math.radians(25)) * robomath.rotz(math.pi))
 
     def add_belt_markers(self):
         config = self.config["conveyor"]

@@ -168,3 +168,12 @@
 - **결정 사항**: 가상 키오스크 A와 수령함, 고정 경로를 배치. 적재 지점 (-100, -705, -90°)과 배송점 (620, -1500, -90°) 사이 편도 1,515 mm 경로를 직진·제자리 회전 및 역방향 주행으로 모사한다. Waffle과 좌우 바퀴, 적재 블록의 위치를 연동하며 가상 점유 영역 이탈을 막는다. 한 장면의 주문 및 상태를 역직렬화 가능한 JSON 파라미터로 저장해 별도 배송·수령 명령 사이에 WAIT_RECEIPT를 유지한다. 주문 ID 일치 전 수령·복귀를 차단하며 CLI 잠금으로 동시 변경을 막는다.
 - **검증 결과 (SIM)**: RoboDK 6.2.6에서 배송 셀 생성, 저장·재개방 후 RED 및 BLUE 독립 배송·복귀 성공. 왕복 각 57개 경로 표본 검사, 바퀴 회전 및 복귀 자세 원상 복원, 적재 블록 유지. 도착 전 수령, 타 주문 수령, 중복 수령·배정, 동시 CLI 실행 거절 통과. 가상 장비·키오스크 구역 침범 및 바닥 이탈 경로 거절, Python 구문 및 JSON 검사 통과. GREEN의 별도 `dispatch` 및 `receive` 애니메이션도 성공하고 잘못된 수령 요청 전후 상태 JSON 일치 확인. 증거는 [초기 배치](../experiments/robodk-delivery-initial.png), [수령 대기](../experiments/robodk-delivery-wait.png), [복귀 완료](../experiments/robodk-delivery-complete.png), [GREEN 주문 위치·상태 이력](../experiments/robodk-delivery-green-history.json).
 - **미검증 범위 및 다음 행동**: SIM-003의 완료 조건을 가상 장면에서 충족했다. 실제 Nav2, 지도, LiDAR, 동역학 및 전체 충돌·실물 시험은 미실행이다. 다음 단계는 SIM-004의 공통 ROS 2 Action과 기존 Task Manager·주문 서버를 연동한 전체 주문 검증이다.
+
+## 2026-12-23 · 현장 사진 기준 가상 장비 배치 조정 (SIM-002, SIM-003)
+
+- **브랜치·기준**: `feat/robodk-simulation`의 `b75e403`에서 연속 개발. 기존 ACT 및 ROS 패키지·공통 규격 변경 없음.
+- **요구사항 ID**: `SIM-002`, `SIM-003`의 가상 물류 공정 및 주행 재검증, `SYS-003` 가상 실행 모드.
+- **변경 파일**: `simulation/robodk/config/{loading_cell,delivery_cell}.json`, `simulation/robodk/scripts/{loading_cell,delivery_cell}.py`, `simulation/robodk/stations/logistics_{loading,delivery}_cell.rdk`, `simulation/robodk/README.md`, `docs/experiments/robodk-photo-layout-{loading,delivery}.png`.
+- **결정 사항**: 사용자 제공 이미지 6장의 상대 위치를 참고해 상부 사진 오른쪽을 전역 -X, 위쪽을 -Y로 설정했다. 기존 SO-ARM 원점과 그리퍼 경로, 물품 위치, 컨베이어 투입점은 활용하고 Dobot을 (124, -540, 135°), Waffle을 (-245, -540, 180°)로 배치했다. 가상 mm/degree 추정값이며, 도킹 위치 변경에 따라 장비 금지 영역을 직사각형으로 지정하고 편도 2,635 mm 주행 경로를 구성했다. 원본 사진은 기존 사용자 파일로 보존했다.
+- **검증 결과 (SIM)**: RoboDK 6.2.6에서 새 적재·배송 셀을 생성하고 RED·GREEN·BLUE 각각의 적재 및 전체 배송·수령·복귀 검증 통과. 이동 벨트·도킹 불일치 적재, 도착 전 또는 다른 주문의 수령·중복 명령 거절 통과. SO-ARM 이격 22.97 mm, Dobot 복귀 TCP 수평 이격 161.6 mm, 왕복 각 96개 표본 가상 점유 영역 검사, 장비·키오스크 침범·바닥 이탈 거절 통과. 장면 저장·재개방 후 초기 자세, 도킹, Dobot 역기구학, 가상 배송 상태·경로 확인. [적재 배치](../experiments/robodk-photo-layout-loading.png), [전체 배치](../experiments/robodk-photo-layout-delivery.png).
+- **미검증 범위 및 다음 행동**: 실측 치수와 좌표 보정, 전체 형상 충돌 및 물리 동역학, ROS 2·Nav2 및 실물 검증은 미실행. SIM-004 상위 명령 연동은 후속 단계다.

@@ -109,7 +109,7 @@ class DeliveryWorkcell(LoadingWorkcell):
         assert_pose(self.goal.PoseAbs(), self.goal_pose(), "kiosk goal")
 
     def add_route_markings(self, station):
-        z = self.config["table"]["surface_z_mm"] + 0.1
+        z = self.config["table"]["surface_z_mm"] + 0.5
         for index, (start, end) in enumerate(zip(self.route(), self.route()[1:])):
             distance = math.dist(start[:2], end[:2])
             if distance == 0:
@@ -117,7 +117,7 @@ class DeliveryWorkcell(LoadingWorkcell):
             x, y = [(a + b) / 2 for a, b in zip(start[:2], end[:2])]
             add_box(
                 self.rdk, station, f"Driving route {index + 1}",
-                (distance, 7, 0.2), pose_at([x, y, z], start[2]), [0.15, 0.55, 0.62, 1],
+                (distance, 7, 1), pose_at([x, y, z], start[2]), [0.15, 0.55, 0.62, 1],
             )
 
     def connect_wheels(self):
@@ -203,7 +203,8 @@ class DeliveryWorkcell(LoadingWorkcell):
         if not (cx - half_x <= xmin <= xmax <= cx + half_x
                 and cy - half_y <= ymin <= ymax <= cy + half_y):
             raise ValueError(f"Vehicle footprint outside virtual floor: {pose}")
-        if ymax >= self.delivery["loading_exclusion_y_mm"]:
+        lx0, ly0, lx1, ly1 = self.delivery["loading_reserved_xyxy_mm"]
+        if xmin <= lx1 and xmax >= lx0 and ymin <= ly1 and ymax >= ly0:
             raise ValueError(f"Vehicle enters the reserved equipment zone: {pose}")
         kx0, ky0, kx1, ky1 = self.delivery["kiosk"]["reserved_xyxy_mm"]
         if xmin <= kx1 and xmax >= kx0 and ymin <= ky1 and ymax >= ky0:
@@ -325,7 +326,7 @@ class DeliveryWorkcell(LoadingWorkcell):
             raise
 
     def verify(self):
-        for color in ("RED", "BLUE"):
+        for color in COLORS:
             self.reset()
             order_id = f"O-SIM-{color}"
             try:

@@ -113,6 +113,19 @@ python3 simulation/robodk/scripts/so101_pick_place.py build --output /tmp/so101_
 Dobot Magician, 정차된 TurtleBot3 Waffle과 적재함이 배치되어 있다.
 [가상 설정](config/loading_cell.json)의 장비 위치와 치수는 시뮬레이션 전용이다.
 
+현장 사진 `IMG_0132.JPG`·`IMG_0133.JPG`의 상부 시점과 나머지 네 사진을
+비교해 상대 배치를 조정했다. SO-ARM 기준 원점에서 컨베이어는 -Y 방향이고,
+Dobot은 컨베이어 끝에, Waffle은 Dobot의 -X 방향 옆에 배치한다.
+상부 사진의 오른쪽은 전역 -X, 위쪽은 전역 -Y에 해당한다. 좌표는 사진에서
+확인한 위치 관계를 재현하도록 정한 가상 추정값(mm, degree)이다.
+
+| 장비 | 전역 기준 X, Y (mm) | 방향 (°) |
+|---|---:|---:|
+| SO-ARM101 베이스 | 0, 0 | 0 |
+| 컨베이어 중심 | 123.85, -228.43 | 0 |
+| Dobot 베이스 | 124, -540 | 135 |
+| Waffle 도킹 | -245, -540 | 180 |
+
 1. SO-ARM101이 요청 색상 블록을 벨트에 투입하고 복귀한다.
 2. 벨트와 블록을 190 mm 이송한 뒤 픽업 지점에서 가상 정지 상태를 확인한다.
 3. 벨트 정지, 요청 색상의 픽업 위치, 가상 터틀봇 도킹 자세를 확인한다.
@@ -164,7 +177,7 @@ python3 simulation/robodk/scripts/loading_cell.py build --robot-file /tmp/Dobot-
 검증에 사용한 Dobot 모델 SHA-256은
 `5def5f29f54641560292c90ea74ec8de61dae24470ec92d67d2562b939916347`이다.
 
-### 검증 결과 (SIM)
+### 최초 배치 검증 기록 (SIM)
 
 RoboDK 6.2.6에서 장면 저장·재개방 후 RED·GREEN·BLUE 각각에 대해 SO-ARM
 투입, 190 mm 이송·정지, Dobot 집기·운반·적재 및 초기 자세 복귀를 검사해
@@ -188,9 +201,10 @@ RoboDK 6.2.6에서 장면 저장·재개방 후 RED·GREEN·BLUE 각각에 대�
 가상 경로, Waffle 바퀴 치수, 보수적 2D 점유 영역과 장비·키오스크 금지 영역을
 기록했다. RoboDK 전역 좌표계에서 mm 및 degree 단위를 사용한다.
 
-- 적재 지점 `(-100, -705, -90°)`에서 출발한다.
+- 적재 지점 `(-245, -540, 180°)`에서 출발한다. 장비 옆으로 이동한 뒤
+  장비 영역을 돌아 키오스크까지 이동한다.
 - 직진 및 제자리 회전을 거쳐 키오스크 `(620, -1500, -90°)`에 도착한다.
-- 편도 주행 길이는 1,515 mm이다. 차동 구동 기구학으로 좌우 바퀴 회전을 모사하며
+- 편도 주행 길이는 2,635 mm이다. 차동 구동 기구학으로 좌우 바퀴 회전을 모사하며
   적재함에 부착한 블록은 차량과 함께 이동한다.
 - 키오스크 도착 시 `WAIT_RECEIPT` 상태를 유지하고 화면을 녹색으로 표시한다.
 - 동일 주문 ID의 수령 확인 후 가상 수령함에 물품을 옮긴 다음 역방향 주행으로
@@ -234,7 +248,7 @@ python3 simulation/robodk/scripts/delivery_cell.py verify
 python3 simulation/robodk/scripts/delivery_cell.py build --robot-file /tmp/Dobot-Magician.robot --output /tmp/logistics_delivery_test.rdk
 ```
 
-### 검증 결과 (SIM)
+### 최초 배치 검증 기록 (SIM)
 
 RoboDK 6.2.6에서 장면 저장·재개방 후 RED·BLUE의 독립 배송·수령·복귀
 시험을 통과했다. 왕복 각 방향 57개 샘플에서 가상 점유 영역을 검사했다.
@@ -250,3 +264,17 @@ RoboDK 6.2.6에서 장면 저장·재개방 후 RED·BLUE의 독립 배송·수�
 
 이 단계는 가상 고정 경로와 2D 점유 영역을 사용한다. Nav2, 실제 지도·LiDAR 기반
 주행 및 장애물 회피, 상위 주문 서버와 ROS 2 Action 연동, 실물 검증은 후속 범위다.
+
+## 현장 사진 배치 재검증 (SIM-002, SIM-003)
+
+RoboDK 6.2.6에서 변경된 배치의 적재 셀과 배송 셀을 생성하고 두 장면을
+저장·재개방했다. RED·GREEN·BLUE 각각에 대해 적재와 전체 주문 배송·수령·복귀
+검사를 통과했다. Dobot 복귀 시 TCP와 적재 지점의 수평 이격은 161.6 mm였다.
+도킹 불일치 및 벨트 이동 중 적재, 도착 전·타 주문·중복 수령과 중복 배송을
+거절했다. 편도 2,635 mm 경로의 각 방향 96개 위치 표본에서 가상 점유 영역을
+검사했으며 장비 영역·키오스크 침범과 바닥 이탈 경로를 거절했다.
+
+- [현장 사진 기준 적재 배치](../../docs/experiments/robodk-photo-layout-loading.png)
+- [현장 사진 기준 전체 배송 배치](../../docs/experiments/robodk-photo-layout-delivery.png)
+
+실측 좌표 보정, 전체 형상 충돌, 실제 장비 및 ROS 2·Nav2 연동은 미검증이다.

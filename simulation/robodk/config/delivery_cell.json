@@ -1,12 +1,14 @@
 {
   "mode": "SIM",
   "floor_override": {
-    "center_xy_mm": [375, -850],
-    "size_xy_mm": [1650, 2300]
+    "center_xy_mm": [100, -850],
+    "size_xy_mm": [2100, 2300]
   },
   "route_xy_yaw_mm_deg": [
-    [-100, -1120, -90],
-    [-100, -1120, 0],
+    [-650, -540, 180],
+    [-650, -540, -90],
+    [-650, -1120, -90],
+    [-650, -1120, 0],
     [620, -1120, 0],
     [620, -1120, -90],
     [620, -1500, -90]
@@ -14,7 +16,7 @@
   "wheel_radius_mm": 33,
   "wheel_track_mm": 288,
   "vehicle_footprint_xxyy_mm": [-200, 80, -155, 155],
-  "loading_exclusion_y_mm": -480,
+  "loading_reserved_xyxy_mm": [-20, -660, 360, 210],
   "linear_step_mm": 40,
   "turn_step_deg": 10,
   "step_delay_s": 0.035,

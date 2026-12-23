@@ -141,3 +141,12 @@
 - **결정 사항**: 원본 소스 커밋 `141aea7bcac2744d92998e30268c413202a56f96`의 기본 `so101_new_calib.urdf`를 사용한다. URDF의 미터를 mm로, 관절 입력 각도를 degree에서 radian으로 변환한다. 5개 팔 관절 및 1개 그리퍼 관절을 RoboDK 부모-자식 프레임과 3D 객체로 구성하고 Python API에서 제어한다. 그리퍼의 LeRobot 정규화 값 대응 및 실물 보정은 추후 확인한다.
 - **검증 결과 (SIM)**: Ubuntu 22.04.5 / RoboDK API에서 보고한 6.2.6 / Python 3.10.12 환경. 장면 저장·재개방 성공, 8개 링크 프레임 및 17개 시각 객체 확인. 6개 관절별 20° 회전에서 URDF 대비 자세 일치, 범위 밖 그리퍼 명령 거절 및 모든 기존 관절 자세 보존, 관절 동작 데모 성공. 최종 스크립트로 임시 장면 재생성 후 동일 검사 재통과. Python 구문 검사와 URDF 참조 파일 존재 검사 통과. 시각 증거는 [RoboDK 캡처](../experiments/so101-robodk-preview.png)에 남겼다.
 - **미검증 범위 및 다음 행동**: 충돌·동역학, 네이티브 Robot 항목의 MoveJ·역기구학, 물품 집기·컨베이어 투입 및 팔 이탈, ROS 2 연동, 실물 장비 동작은 미검증이다. SIM-002의 다음 단계로 컨베이어, 물품, Dobot 모델 및 공정 배치를 협의하여 구현한다. 공통 규격 및 타 담당 ROS 패키지 변경 없음.
+
+## 2026-12-23 · SO-ARM101 색상 블록 Pick and Place 작업 셀 (SIM-002 일부)
+
+- **브랜치·기준**: 기존 `feat/robodk-simulation`의 `396a79c`에서 연속 개발했다. 기존 SO101 Follower 장면은 유지했다.
+- **요구사항 ID**: `SIM-002`의 SO-ARM 투입 단계, `SYS-003`의 실행 모드 확인. 장비 모듈과 공통 통신 계약은 변경하지 않았다.
+- **변경 파일**: `simulation/robodk/config/pick_place.json`, `simulation/robodk/scripts/so101_pick_place.py`, `simulation/robodk/stations/so101_pick_place.rdk`, `simulation/robodk/README.md`, `docs/experiments/so101-pick-place-{initial,green-grasp,red-completed}.png`.
+- **결정 사항**: 기존 URDF 모델에 24 mm 색상 블록 3개, 적재함 및 120×300 mm 정지 벨트를 배치했다. 가상 mm/degree 설정과 URDF 순기구학에서 각 색상의 집기 및 컨베이어 투입 자세를 산출한다. 지정 블록과 TCP 자세를 대조한 뒤 부모 프레임 부착, 운반, 해제 및 팔 복귀를 수행한다. 벨트 점유 시 다음 집기를 차단한다.
+- **검증 결과 (SIM)**: RoboDK 6.2.6에서 작업 셀 파일 생성·저장·재개방 후 RED·GREEN·BLUE 각 1회 집기, 50 mm 상승, 운반, 투입 및 지정 초기 자세 복귀 검사 모두 통과. 선택하지 않은 두 블록의 위치 및 부모 프레임 유지, 부착·해제 순간 위치 불변, 벨트 점유 차단 검사 3회 통과. 팔 형상 AABB와 벨트의 Y축 이격 최소 22.97 mm(가상 기준 5 mm). RED와 GREEN 애니메이션 재실행 성공. 미지원 색상 YELLOW 실행 전 거절, Python 구문, JSON 파싱 검사 통과. 증거는 [초기 배치](../experiments/so101-pick-place-initial.png), [GREEN 집기](../experiments/so101-pick-place-green-grasp.png), [RED 완료](../experiments/so101-pick-place-red-completed.png).
+- **미검증 범위 및 다음 행동**: 실제 그립 접촉·힘, 이동 경로 전체 충돌, 벨트 이송·정지, Dobot 적재, ROS 2 연동 및 실물은 미검증이다. SIM-002의 다음 단계는 컨베이어 이송 및 Dobot 픽업 영역 연동이다.

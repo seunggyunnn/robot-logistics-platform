@@ -1,0 +1,44 @@
+{
+  "mode": "SIM",
+  "units": {
+    "length": "mm",
+    "joint_angle": "degree"
+  },
+  "block_size_mm": 24,
+  "grasp_offset_tcp_mm": [-12, 0, -3],
+  "gripper_open_deg": 30,
+  "gripper_grasp_deg": 7,
+  "arm_clearance_mm": 5,
+  "source_pan_deg": {
+    "RED": -55,
+    "GREEN": -30,
+    "BLUE": -5
+  },
+  "drop_pan_deg": 60,
+  "vertical_path_deg": [
+    [-10, 30, 70],
+    [-11.361684, 27.023355, 74.338329],
+    [-12.342585, 23.706869, 78.635715],
+    [-12.949615, 20.048815, 82.900800],
+    [-13.188295, 16.040659, 87.147636],
+    [-13.060688, 11.664924, 91.395764]
+  ],
+  "table": {
+    "center_xy_mm": [130, -95],
+    "size_xy_mm": [580, 670],
+    "surface_z_mm": -2.4,
+    "thickness_mm": 20
+  },
+  "stock": {
+    "center_xy_mm": [175, 75],
+    "size_xy_mm": [160, 185]
+  },
+  "conveyor": {
+    "width_mm": 120,
+    "length_mm": 300,
+    "drop_to_center_y_mm": -80,
+    "belt_thickness_mm": 3,
+    "rail_width_mm": 8,
+    "rail_height_mm": 8
+  }
+}

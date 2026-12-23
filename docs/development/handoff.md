@@ -132,3 +132,12 @@
   - `PYTHONNOUSERSITE=1 PYTHONPATH=ros2_ws/src/logistics_mock python3 -m pytest -v ros2_ws/src/logistics_mock/test/test_simulator.py`: 3/3 통과.
   - `ROS_DOMAIN_ID=87 node --test tests/integration/e2e_mock_pipeline.test.js`: 실제 Node.js 주문 서버 + C++20 `task_manager` + Python `mock_equipment` 3건 모두 통과 (`normal` 2건 FIFO 완주·SQLite 재고 차감, `dock_loss_during_load` Load 취소+`DOCK_INVALID`+후속 차단, `pick_arm_not_clear` `RESULT_UNKNOWN` 차단).
 - **미검증 범위 및 다음 행동**: 실물 장비(SO-ARM101, 컨베이어, Dobot, TurtleBot3/Nav2, RGB-D), 라즈베리파이 7인치 터치 실기 연동, 현장 실측값(`config/`) 확정은 미완료 상태다. 다음 단계로 로컬 브랜치 정리·`main` 병합 또는 팀원과 실물 장비 인터페이스·담당 확인을 진행한다.
+
+## 2026-12-23 · SO-ARM101 RED·BLUE ACT 작업 파일 이관
+
+- **브랜치·기준**: 원격 `main`과 일치한 `82ca776`의 기존 `feat/so-arm`에서 별도 worktree로 이관. RoboDK 기능 브랜치와 독립적이며 공통 인터페이스 변경 없음.
+- **요구사항 ID**: `ARM-001`~`ARM-004`의 추론·집기·투입·복귀 후속 연동을 위한 파일 이관. 요구사항 완료 판정은 후속 검증이 필요하다.
+- **변경 파일**: `ros2_ws/src/logistics_so_arm/`의 RED·BLUE 추론 진입점, 파지·홈·복귀 보조 코드, 버스 검사, 기록 복귀 경로 JSON, 캘리브레이션 백업, 모델 설정·가중치, `uv_lock/`, README 및 루트 `.gitattributes`.
+- **결정 사항**: 사용자 제공 파일을 보존하고 두 추론 스크립트의 파일 끝 빈 줄만 정리했다. 사용자의 별도 요청에 따라 두 모델 본체와 전후처리 `.safetensors` 6개(약 394.3 MiB)를 Git LFS로 공유한다. 학습 데이터셋과 빌드 산출물은 커밋에서 제외한다.
+- **검증 결과 (빌드·정적 검사)**: Python 구문, JSON 및 TOML 파싱, BLUE 50개·RED 98개 복귀 경로의 5축 데이터 구조, 가중치 6개의 헤더·데이터 범위 및 원본 SHA-256 일치 확인. 최초 빌드에서 LeRobot 가상 환경 Python의 `em` 의존성 누락으로 `logistics_interfaces` 빌드 실패 후, 시스템 Python 3.10과 CMake 캐시 갱신을 사용해 `logistics_interfaces`·`logistics_so_arm` 두 패키지 빌드 성공.
+- **미검증 범위 및 다음 행동**: 기존 독립 추론 스크립트의 ACT 실행, 자동 복귀, GREEN 모델, ROS 2 Action Server 연동 및 실물 검증은 미실행. `act_return.py`의 복귀 JSON 탐색 위치와 현재 패키지 배치가 달라 실행 전 경로 연동이 필요하다. 모델 파일은 Git LFS로 받는다.

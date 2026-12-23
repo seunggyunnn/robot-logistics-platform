@@ -7,3 +7,4 @@
 *.stp binary
 *.stl binary
 *.obj binary
+ros2_ws/src/logistics_so_arm/models/**/*.safetensors filter=lfs diff=lfs merge=lfs -text

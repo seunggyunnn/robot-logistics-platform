@@ -132,3 +132,12 @@
   - `PYTHONNOUSERSITE=1 PYTHONPATH=ros2_ws/src/logistics_mock python3 -m pytest -v ros2_ws/src/logistics_mock/test/test_simulator.py`: 3/3 통과.
   - `ROS_DOMAIN_ID=87 node --test tests/integration/e2e_mock_pipeline.test.js`: 실제 Node.js 주문 서버 + C++20 `task_manager` + Python `mock_equipment` 3건 모두 통과 (`normal` 2건 FIFO 완주·SQLite 재고 차감, `dock_loss_during_load` Load 취소+`DOCK_INVALID`+후속 차단, `pick_arm_not_clear` `RESULT_UNKNOWN` 차단).
 - **미검증 범위 및 다음 행동**: 실물 장비(SO-ARM101, 컨베이어, Dobot, TurtleBot3/Nav2, RGB-D), 라즈베리파이 7인치 터치 실기 연동, 현장 실측값(`config/`) 확정은 미완료 상태다. 다음 단계로 로컬 브랜치 정리·`main` 병합 또는 팀원과 실물 장비 인터페이스·담당 확인을 진행한다.
+
+## 2026-12-23 · RoboDK SO-ARM101 Follower 모델 구축 (SIM-002 일부)
+
+- **브랜치·기준**: GitLab main과 로컬 main이 일치하는 `82ca776`에서 `feat/robodk-simulation` 분기. SO-ARM101 실물 ACT 코드는 기존 브랜치에서 별도 진행한다.
+- **요구사항 ID**: `SIM-002` (가상 SO-ARM 모델 준비), `SYS-003` (시뮬레이션 모드 확인). 전체 물류 공정은 아직 미완료다.
+- **변경 파일**: `simulation/robodk/models/so_arm/`에 TheRobotStudio 공식 SO-101 Follower URDF, 참조 STL 13개, Apache 2.0 라이선스 보존. `simulation/robodk/scripts/so101_model.py`, `simulation/robodk/stations/so101_follower.rdk`, `simulation/robodk/README.md`, `docs/experiments/so101-robodk-preview.png`.
+- **결정 사항**: 원본 소스 커밋 `141aea7bcac2744d92998e30268c413202a56f96`의 기본 `so101_new_calib.urdf`를 사용한다. URDF의 미터를 mm로, 관절 입력 각도를 degree에서 radian으로 변환한다. 5개 팔 관절 및 1개 그리퍼 관절을 RoboDK 부모-자식 프레임과 3D 객체로 구성하고 Python API에서 제어한다. 그리퍼의 LeRobot 정규화 값 대응 및 실물 보정은 추후 확인한다.
+- **검증 결과 (SIM)**: Ubuntu 22.04.5 / RoboDK API에서 보고한 6.2.6 / Python 3.10.12 환경. 장면 저장·재개방 성공, 8개 링크 프레임 및 17개 시각 객체 확인. 6개 관절별 20° 회전에서 URDF 대비 자세 일치, 범위 밖 그리퍼 명령 거절 및 모든 기존 관절 자세 보존, 관절 동작 데모 성공. 최종 스크립트로 임시 장면 재생성 후 동일 검사 재통과. Python 구문 검사와 URDF 참조 파일 존재 검사 통과. 시각 증거는 [RoboDK 캡처](../experiments/so101-robodk-preview.png)에 남겼다.
+- **미검증 범위 및 다음 행동**: 충돌·동역학, 네이티브 Robot 항목의 MoveJ·역기구학, 물품 집기·컨베이어 투입 및 팔 이탈, ROS 2 연동, 실물 장비 동작은 미검증이다. SIM-002의 다음 단계로 컨베이어, 물품, Dobot 모델 및 공정 배치를 협의하여 구현한다. 공통 규격 및 타 담당 ROS 패키지 변경 없음.
